@@ -13,11 +13,20 @@ dependencies = [
   "defusedxml>=0.7.1",
   "openpyxl>=3.1",
   "reportlab>=4.2",
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+  "jinja2>=3.1.6",
+  "python-multipart>=0.0.18",
 ]
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2"]
-dev = ["pytest>=8", "hypothesis>=6.100", "mypy>=1.13", "types-openpyxl", "types-defusedxml", "pypdf>=5"]
+dev = [
+  "pytest>=8", "hypothesis>=6.100", "mypy>=1.13", "types-openpyxl", "types-defusedxml", "pypdf>=5",
+  "httpx>=0.27", "playwright>=1.49", "ruff>=0.8", "pip-audit>=2.7", "psycopg[binary]>=3.2",
+]
+# A PostgreSQL server as a Python package, only for scripts/test_postgres.py
+pgtest = ["pixeltable-pgserver>=0.4"]
 
 [project.scripts]
 ledgermatch = "ledgermatch.cli:main"
@@ -26,11 +35,17 @@ ledgermatch = "ledgermatch.cli:main"
 include = ["ledgermatch*"]
 
 [tool.setuptools.package-data]
-ledgermatch = ["migrations/*.mako", "bench/*.json", "exports/fonts/*"]
+ledgermatch = [
+  "migrations/*.mako", "bench/*.json", "exports/fonts/*", "web/templates/*", "web/static/*",
+  "web/static/fonts/*",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+line-length = 100
 
 [tool.mypy]
 strict = true

@@ -94,7 +94,7 @@ class PartRequest:
 
 def get_match(conn: Connection, actor: Actor, match_id: int) -> MatchView:
     actor.must_be_allowed_to(Permission.READ)
-    views = _load_views(conn, [match_id])
+    views = load_views(conn, [match_id])
     if not views:
         raise NotFound(f"There is no match {match_id}")
     return views[0]
@@ -115,7 +115,7 @@ def list_queue(
         .limit(limit)
         .offset(offset)
     )
-    return _load_views(conn, conn.execute(query).scalars().all())
+    return load_views(conn, conn.execute(query).scalars().all())
 
 
 def list_exceptions(
@@ -146,7 +146,7 @@ def list_exceptions(
     ]
 
 
-def _load_views(conn: Connection, match_ids: Sequence[int]) -> list[MatchView]:
+def load_views(conn: Connection, match_ids: Sequence[int]) -> list[MatchView]:
     heads = conn.execute(
         select(matches, bank_accounts.c.currency, bank_accounts.c.name.label("account_name"))
         .join(bank_accounts, bank_accounts.c.id == matches.c.bank_account_id)

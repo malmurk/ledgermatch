@@ -27,9 +27,9 @@ BALANCE_CHECK = (
 )
 SPLIT_TRANSACTION = (
     "services/matching.py",
-    "        entry = entry_for_match(match.lines, match.allocations)\n",
-    '        conn.exec_driver_sql("COMMIT")\n        conn.exec_driver_sql("BEGIN IMMEDIATE")\n'
-    "        entry = entry_for_match(match.lines, match.allocations)\n",
+    "    opens = _take_invoice_amounts(conn, ready)\n",
+    '    conn.exec_driver_sql("COMMIT")\n    conn.exec_driver_sql("BEGIN IMMEDIATE")\n'
+    "    opens = _take_invoice_amounts(conn, ready)\n",
 )
 
 # (what is protected, the test, the changes that remove the protection)

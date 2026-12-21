@@ -75,15 +75,11 @@ from ledgermatch.database import Database
 from ledgermatch.domain.records import MatchSettings
 from ledgermatch.services import matching, users
 
-calls = 0
 real = matching._take_invoice_amounts
 
-def power_cut(conn, allocations):
-    global calls
-    calls += 1
-    if calls == 6:
-        os._exit(9)  # no clean-up, no rollback, the process is simply gone
-    return real(conn, allocations)
+def power_cut(conn, ready):
+    real(conn, ready)  # lines and invoices are taken, the ledger entries are not written yet
+    os._exit(9)  # no clean-up, no rollback, the process is simply gone
 
 matching._take_invoice_amounts = power_cut
 with Database(sys.argv[1]).writing() as conn:

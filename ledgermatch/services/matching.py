@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import BigInteger, Connection, Row, bindparam, func, insert, select, update
+from sqlalchemy import BigInteger, Connection, Row, Update, bindparam, func, insert, select, update
 
 from ledgermatch.domain.book import Book
 from ledgermatch.domain.errors import AlreadyDecided
@@ -136,21 +136,30 @@ _TAKE_AMOUNT = (
     .where(invoices.c.id == bindparam("wanted_id"))
     .where(_OPEN_AFTERWARDS >= 0, _OPEN_AFTERWARDS <= invoices.c.total_minor)
     .values(open_minor=_OPEN_AFTERWARDS)
-    .returning(invoices.c.number, invoices.c.open_minor)
 )
 
 
 def post_matches(conn: Connection, actor: str, ready: Sequence[ReadyMatch]) -> None:
     """Take the lines, take the invoice amounts, and write the ledger entries.
 
-    Every "take" step changes a row only if it is still free. If somebody was faster, no
-    row changes, AlreadyDecided is raised and the whole transaction is rolled back.
+    Every "take" step changes a row only if it is still free. If somebody was faster, fewer
+    rows change than asked for, AlreadyDecided is raised and the whole transaction is rolled
+    back. Each step is one statement for all matches, because a run posts thousands of them.
     """
+    if not ready:
+        return
+    time = now()
+    changes = [
+        {"wanted_id": m.id, "old_status": m.status, "new": POSTED, "who": actor, "time": time}
+        for m in ready
+    ]
+    _change_all(conn, _CHANGE_STATUS, changes, "Somebody else decided this proposal a moment ago")
+    taken = [{"wanted_id": line.id, "new_match": m.id} for m in ready for line in m.lines]
+    _change_all(conn, _TAKE_LINE, taken, "This bank line was matched a moment ago")
+    opens = _take_invoice_amounts(conn, ready)
+
     entries, events = [], []
-    for match in ready:
-        change_status(conn, match.id, match.status, POSTED, actor)
-        _take_lines(conn, match)
-        before, after = _take_invoice_amounts(conn, match.allocations)
+    for match, (before, after) in zip(ready, opens, strict=True):
         entry = entry_for_match(match.lines, match.allocations)
         entries.append(NewEntry(entry, match.posted_on, match.bank_account_id, match.id))
         old = {"status": match.status, "open": before}
@@ -168,43 +177,65 @@ def post_matches(conn: Connection, actor: str, ready: Sequence[ReadyMatch]) -> N
     audit_log.record(conn, actor, events)
 
 
+def _change_all(
+    conn: Connection, guarded: Update, rows: Sequence[Mapping[str, object]], refusal: str
+) -> None:
+    """Run a guarded change for every row. If one of them was not free any more, refuse."""
+    if rows and conn.execute(guarded, rows).rowcount != len(rows):
+        raise AlreadyDecided(refusal)
+
+
 def change_status(conn: Connection, match_id: int, old: str, new: str, actor: str) -> None:
     """Move a match to its next status, but only if it still has the old one."""
-    changed = conn.execute(
-        _CHANGE_STATUS,
-        {"wanted_id": match_id, "old_status": old, "new": new, "who": actor, "time": now()},
-    )
-    if changed.rowcount != 1:
-        raise AlreadyDecided("Somebody else decided this proposal a moment ago")
+    row = {"wanted_id": match_id, "old_status": old, "new": new, "who": actor, "time": now()}
+    _change_all(conn, _CHANGE_STATUS, [row], "Somebody else decided this proposal a moment ago")
 
 
-def _take_lines(conn: Connection, match: ReadyMatch) -> None:
-    """Mark the bank lines as matched, but only if no other match has them."""
-    for line in match.lines:
-        changed = conn.execute(_TAKE_LINE, {"wanted_id": line.id, "new_match": match.id})
-        if changed.rowcount != 1:
-            raise AlreadyDecided("This bank line was matched a moment ago")
+type OpenAmounts = tuple[dict[str, str], dict[str, str]]  # before and after, by invoice number
 
 
-def _take_invoice_amounts(
-    conn: Connection, allocations: Iterable[Allocation]
-) -> tuple[dict[str, str], dict[str, str]]:
+def _take_invoice_amounts(conn: Connection, ready: Sequence[ReadyMatch]) -> list[OpenAmounts]:
     """Lower the open amounts, but only if there is still enough open.
 
-    Returns the open amounts before and after, by invoice number.
+    Returns the open amounts before and after for each match, for the audit trail.
     """
-    before, after = {}, {}
-    for part in allocations:
-        if part.account is not Account.RECEIVABLES or part.invoice_id is None:
-            continue
-        wanted = {"wanted_id": part.invoice_id, "taken": part.amount.to_minor()}
-        row = conn.execute(_TAKE_AMOUNT, wanted).one_or_none()
-        if row is None:
-            raise AlreadyDecided("The open amount of the invoice has changed. Look at it again")
-        now_open = Money.from_minor(row.open_minor, part.amount.currency)
-        before[row.number] = str(now_open + part.amount)
-        after[row.number] = str(now_open)
-    return before, after
+    parts = [
+        (part.invoice_id, part.amount)
+        for match in ready
+        for part in match.allocations
+        if part.account is Account.RECEIVABLES and part.invoice_id is not None
+    ]
+    stored = _load_open_amounts(conn, sorted({invoice_id for invoice_id, _ in parts}))
+    taken = [{"wanted_id": i, "taken": amount.to_minor()} for i, amount in parts]
+    refusal = "The open amount of the invoice has changed. Look at it again"
+    _change_all(conn, _TAKE_AMOUNT, taken, refusal)
+
+    result: list[OpenAmounts] = []
+    for match in ready:
+        before: dict[str, str] = {}
+        after: dict[str, str] = {}
+        for part in match.allocations:
+            if part.account is not Account.RECEIVABLES or part.invoice_id is None:
+                continue
+            number, open_minor = stored[part.invoice_id]
+            left = open_minor - part.amount.to_minor()
+            stored[part.invoice_id] = (number, left)
+            before[number] = str(Money.from_minor(open_minor, part.amount.currency))
+            after[number] = str(Money.from_minor(left, part.amount.currency))
+        result.append((before, after))
+    return result
+
+
+def _load_open_amounts(conn: Connection, ids: Sequence[int]) -> dict[int, tuple[str, int]]:
+    """Invoice number and open amount by id. Asks in portions: databases limit a list's length."""
+    found: dict[int, tuple[str, int]] = {}
+    for start in range(0, len(ids), 5_000):
+        portion = invoices.c.id.in_(ids[start : start + 5_000])
+        for row in conn.execute(
+            select(invoices.c.id, invoices.c.number, invoices.c.open_minor).where(portion)
+        ):
+            found[row.id] = (row.number, row.open_minor)
+    return found
 
 
 # Storing proposals

@@ -33,6 +33,10 @@ class PeriodLocked(LedgermatchError):
     """The month is closed, so nothing dated in it may change."""
 
 
+class TooManyAttempts(LedgermatchError):
+    """Too many tries in a short time, for example wrong passwords."""
+
+
 class NotFound(LedgermatchError):
     """No record with that id or name."""
 

@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Table,
@@ -36,6 +37,40 @@ users = Table(
     Column("id", Integer, primary_key=True),
     Column("name", String(100), nullable=False, unique=True),
     Column("role", String(20), nullable=False),
+    Column("password_hash", String(200), nullable=False, server_default=""),  # empty: no sign-in
+)
+
+# Only the hash of the cookie is stored, so a stolen copy of the database opens no session.
+sessions = Table(
+    "sessions",
+    metadata,
+    Column("token_hash", String(64), primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False, index=True),
+    Column("bank_account_id", ForeignKey("bank_accounts.id")),  # the account on the screen
+    Column("expires_at", String(32), nullable=False),
+)
+
+# Sign-in tries and uploads of the last hour, for the rate limits.
+attempts = Table(
+    "attempts",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("key", String(255), nullable=False),
+    Column("at", String(32), nullable=False),
+    Index("ix_attempts_key", "key", "at"),
+)
+
+# A file between "show me what is in it" and "import it".
+uploads = Table(
+    "uploads",
+    metadata,
+    Column("id", String(43), primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False, index=True),
+    Column("kind", String(20), nullable=False),  # statement or invoices
+    Column("filename", String(255), nullable=False),
+    Column("content", LargeBinary, nullable=False),
+    Column("options", JSON, nullable=False),
+    Column("created_at", String(32), nullable=False),
 )
 
 bank_accounts = Table(
@@ -104,6 +139,7 @@ bank_lines = Table(
     Column("next_step", Text, nullable=False, server_default=""),
     UniqueConstraint("bank_account_id", "fingerprint", name="uq_bank_lines_fingerprint"),
     Index("ix_bank_lines_waiting", "bank_account_id", "match_id", "booked_on"),
+    Index("ix_bank_lines_by_day", "bank_account_id", "booked_on", "id"),
 )
 
 invoices = Table(
@@ -118,6 +154,8 @@ invoices = Table(
     Column("open_minor", BigInteger, nullable=False),
     Column("payout_batch", String(64), nullable=False, server_default=""),
     CheckConstraint("open_minor >= 0 AND open_minor <= total_minor", name="open_in_range"),
+    Index("ix_invoices_by_day", "issued_on", "id"),
+    Index("ix_invoices_customer", "customer", "open_minor"),
 )
 
 match_lines = Table(
