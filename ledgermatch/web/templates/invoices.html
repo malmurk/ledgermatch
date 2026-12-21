@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "_parts.html" import pager %}
+{% block title %}Invoices{% endblock %}
+{% block body %}
+<main id="main" class="list">
+<div class="head"><h1>Invoices</h1>
+<nav class="show" aria-label="Which invoices">{% for key, words in (("all", "All"), ("open", "Open"), ("paid", "Paid")) %}<a href="/invoices?show={{ key }}&amp;q={{ q|urlencode }}"{% if show == key %} aria-current="true"{% endif %}>{{ words }}</a>{% endfor %}</nav>
+<form class="find" role="search" action="/invoices"><input type="hidden" name="show" value="{{ show }}"><label class="vh" for="q">Number or customer</label><input id="q" name="q" type="search" value="{{ q }}" placeholder="Number or customer" maxlength="100"><button class="btn">Find</button></form></div>
+{% if items %}
+<table class="sheet inv"><caption class="vh">Invoices, newest first</caption>
+<thead><tr><th class="i">Invoice</th><th class="w">Customer</th><th class="d">Issued</th><th class="n">Total</th><th class="n b">Still open</th><th class="st">Status</th></tr></thead>
+<tbody>{% for i in items %}<tr><td class="i"><b>{{ i.number }}</b></td><td class="w">{{ i.customer }}</td><td class="d">{{ i.issued_on|day }}</td><td class="n">{{ i.total|money }}</td><td class="n b">{{ i.open|money }}</td><td class="st">{% if i.open.is_zero() %}Paid{% elif i.open == i.total %}Open{% else %}Partly paid{% endif %}</td></tr>{% endfor %}</tbody></table>
+<div class="foot">{{ pager(pages, "/invoices?show=" ~ show ~ "&q=" ~ q|urlencode) }}</div>
+{% else %}<div class="none">{% if q or show != "all" %}<h2>No invoice fits</h2><p>Try another number or name.</p><p><a class="btn" href="/invoices">Show all invoices</a></p>{% else %}<h2>No invoices yet</h2><p>They come from a CSV or XLSX list.</p>{% if visitor.can_prepare %}<p><a class="btn go" href="/import">Import invoices</a></p>{% endif %}{% endif %}</div>{% endif %}
+</main>
+{% endblock %}

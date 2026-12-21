@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_parts.html" import token %}
+{% block title %}Match by hand{% endblock %}
+{% block body %}
+{% set line = item.line %}
+<main id="main" class="page">
+<h1>Match by hand</h1>
+<p class="said"><small>The bank says, {{ line.booked_on|day }}, <b class="num">{{ line.amount|money }}</b>:</small>{{ line.payer }} {{ line.text }}</p>
+{% if said %}<p class="wrong" role="alert"><b>Not saved.</b> {{ said|plain }}</p>{% endif %}
+{% if not visitor.can_prepare %}<p class="reason"><b>A viewer can look, but not decide.</b></p>{% else %}
+<form method="post" action="/lines/{{ line.id }}/match" class="parts" data-parts data-digits="{{ 0 if line.amount.currency in ("JPY", "KRW") else 2 }}">{{ token(visitor) }}<input type="hidden" name="replaces" value="{{ replaces }}">
+<p>Say where the money goes. The parts must add up to the bank amount. A fee is negative: 97.00 received for an invoice of 100.00 is 100.00 and -3.00.</p>
+<table><thead><tr><th>What it is</th><th>Invoice</th><th class="n">Amount, {{ line.amount.currency }}</th></tr></thead><tbody>
+{% for part in parts %}<tr><td><select name="account" aria-label="What part {{ loop.index }} is">{% for key, words in accounts.items() %}<option value="{{ key.value }}"{% if key.value == part.account %} selected{% endif %}>{{ words }}</option>{% endfor %}</select></td><td><input name="invoice" value="{{ part.invoice_number }}" aria-label="Invoice of part {{ loop.index }}" maxlength="64" autocomplete="off" placeholder="INV-"></td><td class="n"><input name="amount" value="{{ part.amount }}" aria-label="Amount of part {{ loop.index }}" inputmode="decimal" maxlength="20" autocomplete="off"></td></tr>{% endfor %}
+</tbody></table>
+<button type="button" class="link" data-more hidden>Add another part</button>
+<p class="adds" data-target="{{ line.amount.amount }}" data-sum role="status"></p>
+{% if others %}<fieldset><legend>Does the match cover other payments of this payer too?</legend>{% for o in others %}<label class="tick"><input type="checkbox" name="line" value="{{ o.line.id }}" data-amount="{{ o.line.amount.amount }}"{% if o.line.id in chosen %} checked{% endif %}> {{ o.line.booked_on|day }}, <span class="num">{{ o.line.amount|money }}</span> {{ o.line.text }}</label>{% endfor %}</fieldset>{% endif %}
+<label>Note for the history<input name="note" value="{{ note }}" maxlength="500" autocomplete="off"></label>
+<div class="act"><button class="btn go" name="then" value="{{ "accept" if visitor.can_approve else "forward" }}">{{ "Save and accept" if visitor.can_approve else "Put forward" }}</button>{% if visitor.can_approve %}<button class="btn" name="then" value="forward">Put forward only</button>{% endif %}<a class="btn" href="/review/{{ line.id }}">Leave it</a></div>
+</form>
+<section class="helpful"><h2>Open invoices that may fit</h2>
+{% if helpful %}<table class="sheet inv"><thead><tr><th class="i">Invoice</th><th class="w">Customer</th><th class="d">Issued</th><th class="n b">Open</th><th class="st"><span class="vh">Use it</span></th></tr></thead><tbody>
+{% for i in helpful %}<tr><td class="i"><b>{{ i.number }}</b></td><td class="w">{{ i.customer }}</td><td class="d">{{ i.issued_on|day }}</td><td class="n b">{{ i.open|money }}</td><td class="st"><button type="button" class="link" data-use="{{ i.number }}" data-amount="{{ i.open.amount }}" hidden>Use {{ i.number }}</button></td></tr>{% endfor %}</tbody></table>
+{% else %}<p>No open invoice has this name or this amount. <a href="/invoices?show=open">Look through all open invoices</a></p>{% endif %}</section>
+{% endif %}
+</main>
+{% endblock %}

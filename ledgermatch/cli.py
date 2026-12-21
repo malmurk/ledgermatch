@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sys
+import tempfile
+import threading
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Connection
 
@@ -19,8 +23,20 @@ from ledgermatch.domain.roles import Actor, Role
 from ledgermatch.importers.camt053 import read_camt053
 from ledgermatch.importers.csv_statement import ColumnProfile, read_csv_statement
 from ledgermatch.importers.invoices import read_invoices
-from ledgermatch.services import audit_log, imports, ledger, matching, month_end, review, users
+from ledgermatch.services import (
+    audit_log,
+    imports,
+    ledger,
+    matching,
+    month_end,
+    review,
+    sign_in,
+    users,
+)
 from ledgermatch.settings import Settings, load_settings
+
+if TYPE_CHECKING:
+    from ledgermatch.web.site import Site
 
 type Command = Callable[[Connection, Actor, argparse.Namespace, Settings], None]
 
@@ -173,6 +189,55 @@ def lock(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Set
     print(f"{args.month} is locked")
 
 
+def set_password(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
+    password = os.environ.get("LEDGERMATCH_NEW_PASSWORD") or getpass.getpass("New password: ")
+    sign_in.set_password(conn, actor, args.name, password)
+    print(f"{args.name} can sign in with the new password")
+
+
+# The web pages
+
+
+def run_demo(args: argparse.Namespace) -> int:
+    from ledgermatch.demo import Demo
+
+    if args.minutes < 1:
+        raise LedgermatchError("--minutes is at least 1")
+    with tempfile.TemporaryDirectory(prefix="ledgermatch-", ignore_cleanup_errors=True) as folder:
+        demo = Demo(Path(folder), args.minutes, secure=args.https)
+        stop = threading.Event()
+        threading.Thread(target=demo.keep_fresh, args=(stop,), daemon=True).start()
+        try:
+            return _run_site(demo.site, args)
+        finally:
+            stop.set()
+
+
+def serve(args: argparse.Namespace, database: Database) -> int:
+    from ledgermatch.web.site import Site
+
+    database.upgrade()
+    return _run_site(Site(database, load_settings(args.settings), secure=args.https), args)
+
+
+def _run_site(site: Site, args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from ledgermatch.web.app import create_app
+
+    print(f"Ledgermatch is on http://{args.host}:{args.port}  (Ctrl+C stops it)", flush=True)
+    try:
+        uvicorn.run(
+            create_app(site), host=args.host, port=args.port, log_level="warning",
+            server_header=False,
+        )  # fmt: skip
+    finally:
+        site.database.engine.dispose()
+    return 0
+
+
 # The parser
 
 
@@ -232,6 +297,20 @@ def _build_parser() -> argparse.ArgumentParser:
     month.add_argument("--pdf", type=Path)
     month.add_argument("--xlsx", type=Path)
     command(lock, "lock", "close a month for good", "month")
+    command(set_password, "set-password", "let a person sign in to the web pages", "name")
+    for name, help_text in (
+        ("demo", "start the web pages with made-up data"),
+        ("serve", "start the web pages on your own database"),
+    ):
+        web = commands.add_parser(name, help=help_text)
+        web.add_argument("--host", default="127.0.0.1")
+        web.add_argument("--port", type=int, default=4320)
+        web.add_argument(
+            "--https", action="store_true", default=bool(os.environ.get("LEDGERMATCH_HTTPS")),
+            help="the pages stand behind HTTPS, so send the cookie only there",
+        )  # fmt: skip
+        if name == "demo":
+            web.add_argument("--minutes", type=int, default=60, help="start over this often")
     return parser
 
 
@@ -243,8 +322,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         from ledgermatch.bench.run import print_benchmark
 
         return print_benchmark(args.seed, args.size)
+    if args.command == "demo":
+        return run_demo(args)
     database = Database(args.database)
     try:
+        if args.command == "serve":
+            return serve(args, database)
         if args.command == "init":
             database.upgrade()
             with database.writing() as conn:

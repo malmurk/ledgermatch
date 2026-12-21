@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_parts.html" import segments, decide, result, pager, token %}
+{% set tab = show if show != "all" else "" %}
+{% block title %}Bank lines{% endblock %}
+{% block body %}
+{% set here = "/lines?show=" ~ show ~ "&q=" ~ q|urlencode %}
+<main id="main" class="list">
+{{ result(done) }}
+{% if ran %}<p class="done" role="status"><b>The rules looked at {{ "{:,}".format(ran|sum) }} waiting lines.</b> {{ "{:,}".format(ran[0]) }} matched, {{ "{:,}".format(ran[1]) }} need a person, {{ "{:,}".format(ran[2]) }} have no answer. {% if ran[1] %}<a href="/review">Start the review</a>{% endif %}</p>{% endif %}
+<div class="head"><h1>{{ {"all": "Bank lines", "matched": "Matched lines", "review": "Lines to review", "unmatched": "Unmatched lines"}[show] }}</h1>
+<nav class="show" aria-label="Which lines">{% for key, words in (("all", "All"), ("matched", "Matched"), ("review", "To review"), ("unmatched", "Unmatched")) %}<a href="/lines?show={{ key }}&amp;q={{ q|urlencode }}"{% if show == key %} aria-current="true"{% endif %}>{{ words }}</a>{% endfor %}</nav>
+<form class="find" role="search" action="/lines"><input type="hidden" name="show" value="{{ show }}"><label class="vh" for="q">Name, text or amount</label><input id="q" name="q" type="search" value="{{ q }}" placeholder="Name, text or amount" maxlength="100"><button class="btn">Find</button></form>
+{% if visitor.can_prepare and totals["review"].count + totals["unmatched"].count %}<form method="post" action="/match" data-busy="Looking at {{ "{:,}".format(totals["review"].count + totals["unmatched"].count) }} waiting lines">{{ token(visitor) }}<button class="btn">Run the matching</button></form>{% endif %}
+</div>
+{% if items %}
+<table class="sheet rows{{ " un" if show == "unmatched" }}">
+<caption class="vh">Bank lines, newest first</caption>
+<thead><tr><th class="d">Date</th><th class="t">Bank statement</th><th class="n">Amount, {{ visitor.currency }}</th><th class="st">Reason</th>{% if show == "unmatched" %}<th class="i" colspan="3">What to do next</th>{% else %}<th class="i">Invoice</th><th class="w">Customer</th><th class="n b">In the books</th>{% endif %}</tr></thead>
+{% for item in items %}
+{% set line = item.line %}
+{% if opened and opened.line.id == line.id %}
+<tbody class="open" id="line-{{ line.id }}"><tr><td colspan="7"><div class="fold">
+<div class="bank"><h2><a class="row" href="{{ here }}&amp;page={{ pages.page }}#line-{{ line.id }}" aria-expanded="true">{{ line.payer or "No name" }}</a><span class="num">{{ line.amount|money }}</span></h2>
+{% if sheets|length == 1 %}{% for one in sheets[0].said %}<p>{{ one.line.booked_on|day }}: {{ segments(one.payer) }} {{ segments(one.text) }}</p>{% endfor %}{% else %}<p>{{ line.booked_on|day }}: {{ line.payer }} {{ line.text }}</p>{% endif %}
+</div>
+<div class="reasons">
+{% if item.status == "unmatched" %}<h3 class="bad">{{ item.reason|plain }}</h3><p>{{ item.next_step|plain }}</p>
+{% elif sheets|length > 1 %}<h3>{{ count(sheets|length, "answer fits", "answers fit") }}</h3><p>The payment does not say which one is right.</p>
+{% else %}<h3>{{ rule_words(sheets[0].match) }}</h3><ul>{% for e in sheets[0].match.evidence %}<li>{{ e|plain }}</li>{% endfor %}</ul>{% endif %}
+</div>
+<div class="books">
+{% for s in sheets %}
+<table><caption class="{{ "vh" if sheets|length == 1 }}">Answer {{ loop.index }}</caption>
+{% for band in s.bands %}<tr><th scope="row">{% if band.title %}{% if band.piece %}<mark class="{{ band.piece.tone or "n" }}">{{ band.title }}{% if band.piece.marker %}<sup>{{ band.piece.marker }}</sup>{% endif %}</mark>{% else %}{{ band.title }}{% endif %}{% endif %}</th><td>{{ band.who }}</td><td class="n">{{ band.amount|figure }}</td></tr>{% endfor %}
+<tr class="end"><td colspan="2">{{ s.equal }}</td><td class="n">{{ s.total|figure }}</td></tr></table>
+{% endfor %}
+</div>
+</div>
+{% if item.status == "review" and sheets|length == 1 %}{{ decide(visitor, sheets[0], line.id, here ~ "&page=" ~ pages.page, blocked, open_day, site.settings.approval_limit|string ~ " " ~ visitor.currency) }}
+{% elif item.status == "review" %}<div class="act"><a class="btn go" href="/review/{{ line.id }}">Choose the answer</a></div>
+{% elif item.status == "matched" %}<div class="act"><a class="btn" href="/matches/{{ item.matches[0].id }}">History of this match{{ ", undo" if visitor.can_approve }}</a></div>
+{% elif visitor.can_prepare %}<div class="act"><a class="btn go" href="/lines/{{ line.id }}/match" data-key="c">Match by hand<kbd>C</kbd></a></div>{% endif %}
+</td></tr></tbody>
+{% else %}
+{% set right = books[line.id] %}
+<tbody id="line-{{ line.id }}"><tr class="{{ item.status }}"><td class="d">{{ line.booked_on|day(false) }}</td><td class="t"><a class="row" href="{{ here }}&amp;page={{ pages.page }}&amp;open={{ line.id }}#line-{{ line.id }}" aria-expanded="false">{{ line.payer or "No name" }}</a> <span>{{ line.text }}</span></td><td class="n">{{ line.amount|figure }}</td>
+{% if item.status == "unmatched" %}<td class="st bad">{{ item.reason|plain }}</td><td class="to" colspan="3">{{ item.next_step|plain }}</td>
+{% else %}<td class="st">{% if item.status == "review" %}<b>To review:</b> {% endif %}{{ answers_words(item.matches) }}</td><td class="i">{{ right[0] }}</td><td class="w">{{ right[1] }}</td><td class="n b">{{ right[2]|figure if right[2] else "" }}</td>{% endif %}</tr></tbody>
+{% endif %}
+{% endfor %}
+</table>
+<div class="foot">{{ pager(pages, here) }}<p class="keys">Keys: up and down to move, Enter to open, A to accept, R to reject, / to search.</p></div>
+{% else %}
+<div class="none">{% if q %}<h2>No line fits "{{ q }}"</h2><p>The search looks at the name, the text and the exact amount.</p><p><a class="btn" href="/lines?show={{ show }}">Clear the search</a></p>
+{% elif show == "unmatched" %}<h2>Every line has an answer</h2><p>Nothing is unmatched. The month can be closed when the review queue is empty too.</p><p><a class="btn" href="/month">Month-end report</a></p>
+{% elif totals["all"].count %}<h2>No lines here</h2><p>No line has this status now.</p><p><a class="btn" href="/lines">Show all lines</a></p>
+{% else %}<h2>No bank lines yet</h2><p>They come from a bank statement.</p>{% if visitor.can_prepare %}<p><a class="btn go" href="/import">Import a statement</a></p>{% endif %}{% endif %}</div>
+{% endif %}
+</main>
+{% endblock %}

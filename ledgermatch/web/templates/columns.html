@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_parts.html" import token %}
+{% block title %}Columns{% endblock %}
+{% block body %}
+<main id="main" class="page wideish">
+<h1>Which column is which?</h1>
+<p class="lead">{{ file.filename }}. Say it once and keep it for the next file of this bank.</p>
+{% if said %}<p class="wrong" role="alert"><b>Not yet.</b> {{ said }}</p>{% endif %}
+<div class="scroll" tabindex="0" role="region" aria-label="The first rows"><table class="raw"><thead><tr>{% for h in header %}<th>{{ h }}</th>{% endfor %}</tr></thead><tbody>{% for row in rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+<form method="post" action="/import/{{ file.id }}/columns" class="stack cols">{{ token(visitor) }}
+{% for name, words, must in (("date", "Date", 1), ("payer", "Payer or name", 1), ("text", "Text or reference", 1), ("amount", "Amount, money out is negative", 0), ("money_in", "Or: money in", 0), ("money_out", "and money out", 0), ("balance", "Balance after the line", 0), ("bank_id", "The bank's number of the line", 0)) %}
+<label>{{ words }}<select name="{{ name }}"{% if must %} required{% endif %}><option value="">{{ "Choose" if must else "Not in the file" }}</option>{% for h in header %}<option{% if h and h == guess[name] %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></label>
+{% endfor %}
+<label>A date looks like<select name="date_format">{% for key, words in formats.items() %}<option value="{{ key }}"{% if key == guess.date_format %} selected{% endif %}>{{ words }}</option>{% endfor %}</select></label>
+<label>An amount looks like<select name="decimal_mark"><option value=".">1,234.50</option><option value=","{% if guess.decimal_mark == "," %} selected{% endif %}>1.234,50</option></select></label>
+<label class="tick"><input type="checkbox" name="newest_first" value="yes"{% if guess.newest_first == "True" %} checked{% endif %}> The newest line is on top</label>
+<fieldset><legend>Only if the file has no balance column</legend><label>Opening balance<input name="opening" value="{{ guess.opening }}" inputmode="decimal" placeholder="1234.50"></label><label>Closing balance<input name="closing" value="{{ guess.closing }}" inputmode="decimal" placeholder="1234.50"></label></fieldset>
+<label>Keep this format under a name<input name="save_as" value="{{ guess.save_as }}" maxlength="100" placeholder="For example: Main bank"></label>
+<div class="act"><button class="btn go">Look at the statement</button><a class="btn" href="/import">Leave it</a></div></form>
+</main>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_parts.html" import result, token %}
+{% set tab = "review" %}
+{% block title %}Review{% endblock %}
+{% block body %}
+<main id="main" class="page">
+{{ result(done) }}
+{% if nothing or not totals or not totals["all"].count %}
+<h1>Nothing to match yet</h1>
+<p class="lead">{% if visitor.can_prepare %}Import the open invoices and a bank statement. Then the rules can start.{% else %}A preparer has to import a bank statement first.{% endif %}</p>
+{% if visitor.can_prepare %}<p><a class="btn go" href="/import">Go to import</a></p>{% endif %}
+{% else %}
+<h1>The queue is empty</h1>
+<p class="lead">Every line with a proposal is decided. {% if totals["unmatched"].count %}{{ count(totals["unmatched"].count, "line has", "lines have") }} no answer yet, each with a reason.{% else %}No line is left without a match.{% endif %}</p>
+<div class="act">{% if totals["unmatched"].count %}<a class="btn go" href="/lines?show=unmatched">Look at the unmatched lines</a>{% endif %}<a class="btn" href="/month">Month-end report</a></div>
+{% endif %}
+</main>
+{% endblock %}

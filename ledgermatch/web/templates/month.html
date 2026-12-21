@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Month-end{% endblock %}
+{% block body %}
+<main id="main" class="page">
+{% if not report %}
+<h1>Month-end</h1><p class="lead">There is no month to report yet. It starts with the first bank statement.</p>
+{% if visitor.can_prepare %}<p><a class="btn go" href="/import">Import a statement</a></p>{% endif %}
+{% else %}
+{% if locked %}<p class="done" role="status"><b>{{ "{:%B %Y}".format(report.month.last_day) }} is locked</b>, for all bank accounts, with everything before it.</p>{% endif %}
+<div class="head"><h1>{{ "{:%B %Y}".format(report.month.last_day) }}</h1>
+<nav class="show" aria-label="Month">{% for m in months[:6] %}<a href="/month?month={{ m }}"{% if m == report.month %} aria-current="true"{% endif %}>{{ "{:%b %Y}".format(m.last_day) }}</a>{% endfor %}</nav></div>
+<p class="lead">{{ report.account_name }}. {% if report.locked %}<b>Locked.</b> Its numbers cannot change any more.{% else %}Open. Numbers still change with every match.{% endif %}</p>
+<dl class="check tall">{% for words, amount in rows %}<div{% if loop.last %} class="end"{% endif %}><dt>{{ words }}{% if loop.last and not problems %}<span>{% if report.stated_closing %}The bank statement says the same, to the cent{% else %}The rows add up, to the cent. No bank statement ends on the last day{% endif %}</span>{% endif %}</dt><dd class="num">{{ amount|money }}</dd></div>{% endfor %}</dl>
+{% if problems %}<div class="wrong" role="alert"><b>This month does not balance.</b><ul>{% for p in problems %}<li>{{ p|plain }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="act" hx-boost="false"><a class="btn go" href="/month/{{ report.month }}/report.pdf" download>PDF</a><a class="btn go" href="/month/{{ report.month }}/report.xlsx" download>XLSX</a>{% if visitor.can_approve and not report.locked %}<a class="btn" href="/month/{{ report.month }}/lock">Lock this month</a>{% endif %}</div>
+{% macro listed(title, items, empty) %}
+<h2>{{ title }}, <span class="num">{{ "{:,}".format(items|length) }}</span></h2>
+{% if items %}<table class="sheet inv"><thead><tr><th class="d">Date</th><th class="w">Payer</th><th class="st">Why</th><th class="n b">Amount</th></tr></thead><tbody>{% for i in items[:most] %}<tr><td class="d">{{ i.booked_on|day }}</td><td class="w">{{ i.payer or "No name" }}</td><td class="st">{{ {"match": "Matched with a small difference", "reversal": "Undone"}.get(i.note, i.note)|plain }}</td><td class="n b">{{ i.amount|money }}</td></tr>{% endfor %}</tbody></table>{% if items|length > most %}<p class="soft">The first {{ most }} are shown. The PDF and the XLSX hold all of them.</p>{% endif %}{% else %}<p>{{ empty }}</p>{% endif %}
+{% endmacro %}
+{{ listed("Unmatched on " ~ report.month.last_day|day, report.unmatched_items, "Every line up to this day is matched.") }}
+{{ listed("Small differences", report.difference_items, "Nothing was written off this month.") }}
+{% endif %}
+</main>
+{% endblock %}

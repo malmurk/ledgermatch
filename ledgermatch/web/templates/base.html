@@ -1,0 +1,57 @@
+{% from "_parts.html" import token %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} | Ledgermatch</title>
+<meta name="description" content="Bank lines matched to invoices, exceptions explained.">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0,"refreshOnHistoryMiss":true,"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}]}'>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/app.css?v={{ version }}">
+<script src="/static/htmx.min.js?v={{ version }}" defer></script>
+<script src="/static/app.js?v={{ version }}" defer></script>
+</head>
+<body hx-boost="true">
+<a class="skip" href="#main">Skip to the content</a>
+{% if site.is_demo %}<p class="demo">Demo with made-up data{% if site.demo_minutes %}<span>. It starts over every {{ site.demo_minutes }} minutes</span>{% endif %}</p>{% endif %}
+{% macro links() %}
+{% for href, words in (("/review", "Review"), ("/lines", "Bank lines"), ("/invoices", "Invoices"), ("/month", "Month-end"), ("/history", "History"), ("/import", "Import")) %}
+<a href="{{ href }}"{% if path.startswith(href) or (href == "/history" and path.startswith("/matches")) %} aria-current="page"{% endif %}>{{ words }}</a>
+{% endfor %}
+{% endmacro %}
+<header class="top">
+<a class="logo" href="/review">Ledgermatch</a>
+{% if visitor %}
+<nav class="nav" aria-label="Main">{{ links() }}</nav>
+<details class="who">
+<summary><span class="wide">{{ visitor.actor.name }}{% if visitor.account %}, {{ visitor.account }}{% endif %}</span><span class="small">Menu</span></summary>
+<div class="menu">
+<nav class="small" aria-label="Main, small screen">{{ links() }}</nav>
+<p><b>{{ visitor.actor.name }}</b>, {{ visitor.actor.role.value }}</p>
+{% if visitor.accounts|length > 1 %}
+<form method="post" action="/account" class="pick">{{ token(visitor) }}<input type="hidden" name="back" value="{{ path if path in ("/lines", "/month", "/import") else "/review" }}">
+<label for="account">Bank account</label>
+<select id="account" name="account" data-submit>{% for name, currency in visitor.accounts %}<option value="{{ name }}"{% if name == visitor.account %} selected{% endif %}>{{ name }}, {{ currency }}</option>{% endfor %}</select>
+<button class="btn">Show it</button></form>
+{% endif %}
+<a href="/people">People and passwords</a>
+<button type="button" class="link" data-keys-switch hidden>Shortcut keys are on</button>
+<form method="post" action="/sign-out">{{ token(visitor) }}<button class="btn">Sign out</button></form>
+</div>
+</details>
+{% endif %}
+</header>
+{% if totals %}
+<nav class="tot" aria-label="Bank lines of {{ visitor.account }}">
+{% for key, words, href in (("matched", "Matched", "/lines?show=matched"), ("review", "To review", "/review"), ("unmatched", "Unmatched", "/lines?show=unmatched")) %}
+<a href="{{ href }}"{% if tab|default("") == key %} aria-current="true"{% endif %}><b>{{ "{:,}".format(totals[key].count) }}</b><strong>{{ words }}</strong><span class="num">{{ totals[key].money|money }}</span></a>
+{% endfor %}
+</nav>
+{% endif %}
+<p class="busy" role="status" aria-live="polite"></p>
+<p class="offline" role="alert" hidden>The server did not answer. Nothing was changed. Check the connection and try again.</p>
+{% block body %}{% endblock %}
+</body>
+</html>

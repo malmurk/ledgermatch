@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block body %}
+<main id="main" class="door">
+<section>
+<h1>Bank lines matched to invoices, exceptions explained</h1>
+<p class="lead">Ledgermatch reads the bank statement and the open invoices, matches what is certain, and shows a person the rest with the reason.</p>
+<p class="show"><mark class="y">INV-204101</mark> in the payment text is <mark class="y">INV-204101</mark> in the books.</p>
+<p class="soft">It has no bank connection, does no tax, and is not an accounting system.</p>
+</section>
+<section>
+{% if site.is_demo %}
+<h2>Look around as</h2>
+<ul class="roles">
+{% for person in site.demo_people %}
+<li><form method="post" action="/sign-in"><input type="hidden" name="next" value="{{ next }}"><input type="hidden" name="name" value="{{ person.name }}"><input type="hidden" name="password" value="{{ person.password }}">
+<button><b>{{ person.name }}, {{ person.role }}</b><span>{{ {"approver": "Accepts matches, undoes them, locks months", "preparer": "Imports files and puts matches forward", "viewer": "Reads everything, changes nothing"}[person.role] }}</span></button></form></li>
+{% endfor %}
+</ul>
+{% endif %}
+<form method="post" action="/sign-in" class="stack">
+<h2>{{ "Or sign in by name" if site.is_demo else "Sign in" }}</h2>
+{% if said %}<p class="wrong" role="alert">{{ said }}</p>{% endif %}
+<input type="hidden" name="next" value="{{ next }}">
+<label>Name<input name="name" value="{{ name|default("") }}" autocomplete="username" required maxlength="100"></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+<button class="btn go">Sign in</button>
+</form>
+</section>
+</main>
+{% endblock %}

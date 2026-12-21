@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_parts.html" import pager %}
+{% block title %}History{% endblock %}
+{% block body %}
+<main id="main" class="list">
+<div class="head"><h1>History</h1><p>Every decision, by rule or person. Each record holds the hash of the one before, so a changed record is noticed.</p><a class="btn end" href="/history?check=1" data-busy="Checking every record">Check the books now</a></div>
+{% if proof %}
+{% if proof.problems or broken %}<div class="wrong" role="alert"><b>Something is wrong.</b><ul>{% for p in proof.problems[:20] %}<li>{{ p|plain }}</li>{% endfor %}{% if broken %}<li>History: {{ broken }}</li>{% endif %}</ul></div>
+{% else %}<p class="done" role="status"><b>All in order.</b> {% for debits, credits in proof.totals.values() %}Debits {{ debits|money }}, credits {{ credits|money }}. {% endfor %}All {{ "{:,}".format(pages.total) }} records are unchanged.</p>{% endif %}
+{% endif %}
+{% if records %}
+<table class="sheet inv log"><caption class="vh">Newest first</caption><thead><tr><th class="i">No.</th><th class="d">When</th><th class="w">Who</th><th class="w">What</th><th class="st">Before and after</th></tr></thead><tbody>
+{% for r, changed in records %}<tr><td class="i num">{{ r.seq }}</td><td class="d">{{ r.at|moment }}</td><td class="w"><b>{{ "Rule" if r.actor == "rule" else r.actor }}</b></td><td class="w">{{ r.action }}, {% if r.subject.startswith("match ") %}<a href="/matches/{{ r.subject[6:] }}">{{ r.subject }}</a>{% else %}{{ r.subject }}{% endif %}</td><td class="st">{% for what, before, after in changed[:6] %}<span>{{ what }}: {% if before %}<s>{{ before }}</s> {% endif %}{{ after or "nothing" }}</span>{% endfor %}{% if changed|length > 6 %}<span>and {{ changed|length - 6 }} more</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
+<div class="foot">{{ pager(pages, "/history?x=") }}</div>
+{% else %}<div class="none"><h2>Nothing happened yet</h2><p>The first import writes the first record.</p></div>{% endif %}
+</main>
+{% endblock %}

@@ -1,5 +1,6 @@
 """The hard cases again on PostgreSQL. Runs only if LEDGERMATCH_TEST_POSTGRES_URL is set.
 
+python scripts/test_postgres.py starts a server for it and stops it again.
 The database behind the URL is emptied. Example:
 postgresql+psycopg://postgres@127.0.0.1:5432/ledgermatch_test
 """
@@ -14,6 +15,7 @@ import pytest
 import test_cli
 import test_office
 import test_traps
+import test_web
 from helpers import Office
 
 from ledgermatch.database import Database
@@ -64,3 +66,28 @@ def test_append_only(pg: Office, table: str) -> None:
 
 def test_migrations(pg: Office) -> None:
     test_cli.test_migrations_and_table_definitions_agree(pg.db)
+
+
+def test_sign_in_on_the_pages(pg: Office) -> None:
+    test_web.test_wrong_passwords_are_limited(test_web.Web(pg))
+
+
+def test_import_on_the_pages(pg: Office) -> None:
+    pg.add_lines((2, "2548.00", "FERN BOOKS", "INV-1"))
+    test_web.test_a_new_bank_format_from_file_to_ledger(test_web.Web(pg))
+
+
+def test_the_demo_data(pg: Office) -> None:
+    """Lists, highlighter and month-end over some hundred lines."""
+    pg.add_invoices(("INV-1001", "Fern Books", "120.00"), ("INV-1002", "Moss Tiles", "145.00"))
+    pg.add_lines((2, "120.00", "FERN BOOKS", "INV-1001"), (3, "145.00", "MOSS TILE", ""))
+    pg.match()
+    ana = test_web.Web(pg).browser("Ana")
+    for path in (
+        "/lines",
+        "/lines?show=unmatched&q=moss",
+        "/invoices",
+        "/month",
+        "/history?check=1",
+    ):
+        assert ana.get(path).status_code == 200, path

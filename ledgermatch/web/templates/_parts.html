@@ -1,0 +1,68 @@
+{% macro token(visitor) %}<input type="hidden" name="form_token" value="{{ visitor.form_token }}">{% endmacro %}
+
+{% macro segments(list) %}{% for s in list %}{% if s.piece %}<mark class="{{ s.piece.tone or "n" }}">{{ s.text }}{% if s.piece.marker %}<sup>{{ s.piece.marker }}</sup>{% endif %}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}{% endmacro %}
+
+{% macro said(sheet) %}
+{% for one in sheet.said %}
+<p class="said"><small>The bank says, {{ one.line.booked_on|day }}{% if sheet.said|length > 1 %}, {{ one.line.amount|money }}{% endif %}:</small>{{ segments(one.payer) }} {{ segments(one.text) }}{% if not one.payer and not one.text %}<i>no name and no text</i>{% endif %}</p>
+{% endfor %}
+{% endmacro %}
+
+{# The sum: one band for each addend, then the total. #}
+{% macro sum(sheet) %}
+<ul class="sum{% if sheet.bands|length > 4 %} many{% endif %}">
+{% for band in sheet.bands %}
+<li class="band {{ band.piece.tone if band.piece and band.piece.tone else "plain" }}{% if not band.title %} loose{% endif %}">
+<b>{% if band.piece and band.piece.marker %}<i class="mk">{{ band.piece.marker }}</i>{% endif %}{{ band.title }}</b>
+<p>{{ band.who }}{% if band.detail %}<span>{{ band.detail }}</span>{% endif %}</p>
+<p class="why">{{ band.why }}</p>
+<em class="num">{{ band.amount|money }}</em>
+</li>
+{% if band.inside %}
+<li class="inside"><table><caption class="vh">What {{ band.title }} holds</caption>{% for number, customer, amount in band.inside %}<tr><th scope="row">{{ number }}</th><td>{{ customer }}</td><td class="n">{{ amount|figure }}</td></tr>{% endfor %}</table></li>
+{% endif %}
+{% endfor %}
+</ul>
+<div class="eq"><p>{{ sheet.equal }}{% if sheet.note %}<span>{{ sheet.note }}</span>{% endif %}</p><em class="num">{{ sheet.total|money }}</em></div>
+{% endmacro %}
+
+{# Accept, change, reject. What a person may do is checked again on the server. #}
+{% macro decide(visitor, sheet, line_id, back, blocked, open_day, limit) %}
+{% set match = sheet.match %}
+<div class="act">
+{% if not visitor.can_prepare %}
+<p class="stay">A viewer can look, but not decide.</p>
+{% else %}
+{% if visitor.can_approve and blocked %}
+<p class="stay"><b>You put this forward yourself.</b> Above {{ limit }} another approver must accept it.</p>
+{% elif visitor.can_approve or match.status == "suggested" %}
+<form method="post" action="/matches/{{ match.id }}/accept">{{ token(visitor) }}<input type="hidden" name="back" value="{{ back }}">
+{% if open_day and visitor.can_approve %}<label class="late">{{ match.lines[-1].booked_on|day }} is in a locked month. Post it on <input type="date" name="posted_on" value="{{ open_day }}" min="{{ open_day }}" required></label>{% endif %}
+<button class="btn go" data-key="a">{{ "Accept match" if visitor.can_approve else "Put forward" }}<kbd>A</kbd></button></form>
+{% else %}
+<p class="stay"><b>{{ match.proposed_by }} put this forward.</b> An approver decides.</p>
+{% endif %}
+<a class="btn" href="/lines/{{ line_id }}/match?replaces={{ match.id }}" data-key="c">Change invoices<kbd>C</kbd></a>
+<details class="no"><summary class="btn" data-key="r">Reject<kbd>R</kbd></summary>
+<form method="post" action="/matches/{{ match.id }}/reject">{{ token(visitor) }}<input type="hidden" name="back" value="{{ back }}">
+<label>Why? You can leave this empty <input name="reason" maxlength="500" autocomplete="off"></label><button class="btn">Reject it</button></form></details>
+{% endif %}
+</div>
+{% endmacro %}
+
+{# What the last decision did, read from the database. #}
+{% macro result(done) %}
+{% if done %}
+{% set line = done.lines[0] %}
+<p class="done" role="status"><b>{{ {"posted": "Accepted.", "proposed": "Put forward. An approver decides.", "rejected": "Rejected. The same answer is not offered again."}.get(done.status, status_words.get(done.status, "")) }}</b>
+{{ line.payer or "Bank line of " ~ line.booked_on|day }}, {{ line.amount|money }}. <a href="/matches/{{ done.id }}">Look at it{{ " or undo it" if done.status == "posted" }}</a></p>
+{% endif %}
+{% endmacro %}
+
+{% macro pager(pages, address) %}
+{% if pages.total %}
+<nav class="pager" aria-label="Pages"><span class="num">{{ "{:,}".format(pages.first) }} to {{ "{:,}".format(pages.last) }} of {{ "{:,}".format(pages.total) }}</span>
+{% if pages.page > 1 %}<a class="btn" rel="prev" href="{{ address }}&amp;page={{ pages.page - 1 }}">Newer</a>{% endif %}
+{% if pages.last < pages.total %}<a class="btn" rel="next" href="{{ address }}&amp;page={{ pages.page + 1 }}">Older</a>{% endif %}</nav>
+{% endif %}
+{% endmacro %}

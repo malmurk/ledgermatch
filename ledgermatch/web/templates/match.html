@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_parts.html" import said, sum, token %}
+{% block title %}Match {{ match.id }}{% endblock %}
+{% block body %}
+<main id="main" class="page">
+<p class="step"><span>Match {{ match.id }}, {{ match.account_name }}</span></p>
+<h1>{{ rule_words(match) }}</h1>
+<p class="lead">{{ status_words[match.status] }}. {% if match.decided_by %}Decided by {{ "a rule" if match.decided_by == "rule" else match.decided_by }}, {{ match.decided_at|moment }}.{% else %}Proposed by {{ "a rule" if match.proposed_by == "rule" else match.proposed_by }}.{% endif %}</p>
+{{ said(sheet) }}
+{{ sum(sheet) }}
+{% if match.status == "posted" and visitor.can_approve %}
+<form method="post" action="/matches/{{ match.id }}/undo" class="undo">{{ token(visitor) }}
+<h2>Undo this match</h2><p>A reversal is added to the ledger. Nothing is deleted. The bank line and the invoices are free again.</p>
+<label>Why? <input name="reason" required maxlength="500" autocomplete="off"></label>
+{% if open_day %}<label>Its month is locked. Date the reversal <input type="date" name="posted_on" value="{{ open_day }}" min="{{ open_day }}" required></label>{% endif %}
+<button class="btn">Undo the match</button></form>
+{% endif %}
+<h2>What happened</h2>
+<ul class="trail">{% for r in records %}<li><b>{{ "Rule" if r.actor == "rule" else r.actor }}</b> {{ r.action }}{% if r.after.note %}: {{ r.after.note }}{% endif %}<span>{{ r.at|moment }}, record {{ r.seq }}</span></li>{% else %}<li>Nobody has decided yet.</li>{% endfor %}</ul>
+</main>
+{% endblock %}

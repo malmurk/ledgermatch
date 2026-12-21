@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_parts.html" import token %}
+{% block title %}Import{% endblock %}
+{% block body %}
+<main id="main" class="page wideish">
+<h1>Import</h1>
+{% if new >= 0 %}<div class="done" role="status"><b>Imported.</b> {{ "{:,}".format(new) }} new {{ "invoices" if kind == "invoices" else "bank lines" }}, {{ "{:,}".format(known) }} were there already.
+{% if visitor.can_prepare and visitor.account %}<form method="post" action="/match" data-busy="Looking at every waiting line">{{ token(visitor) }}<button class="btn go">Run the matching now</button></form>{% endif %}</div>{% endif %}
+{% if not visitor.can_prepare %}<p class="lead">A viewer cannot import files. Below are the last statements.</p>{% else %}
+<p class="lead">You see what is in a file before anything is stored. The same file twice adds nothing twice.</p>
+<div class="two">
+{% if visitor.account %}
+<form method="post" action="/import" enctype="multipart/form-data" class="stack box" data-busy="Reading the statement">{{ token(visitor) }}<input type="hidden" name="kind" value="statement">
+<h2>Bank statement</h2><p>For {{ visitor.account }}, {{ visitor.currency }}. CSV, or camt.053 XML. camt.053 was tested only on a sample we wrote ourselves.</p>
+<label>File<input type="file" name="file" accept=".csv,.xml" required></label>
+<label>How the CSV is written<select name="profile">{% for p in profiles %}<option>{{ p }}</option>{% endfor %}<option value="new"{% if not profiles %} selected{% endif %}>A new format, I choose the columns</option></select></label>
+<button class="btn go">Look at the statement</button></form>
+{% endif %}
+<form method="post" action="/import" enctype="multipart/form-data" class="stack box" data-busy="Reading the invoices">{{ token(visitor) }}<input type="hidden" name="kind" value="invoices">
+<h2>Open invoices</h2><p>CSV or XLSX with the columns number, customer, issued_on, amount, currency and, if you have it, payout_batch.</p>
+<label>File<input type="file" name="file" accept=".csv,.xlsx" required></label>
+<button class="btn go">Look at the invoices</button></form>
+</div>
+<p class="soft">At most {{ settings.max_file_bytes // 1000000 }} MB and {{ "{:,}".format(settings.max_rows) }} rows for one file.</p>
+{% if site.samples %}<h2>No file at hand? Take these made-up ones</h2><ul class="samples" hx-boost="false">{% for name in site.samples %}<li><a href="/samples/{{ name }}" download>{{ name }}</a></li>{% endfor %}</ul>{% endif %}
+{% endif %}
+{% if recent %}<h2>Last statements of {{ visitor.account }}</h2>
+<table class="sheet inv"><thead><tr><th class="w">File</th><th class="d">Days</th><th class="n">Opening</th><th class="n b">Closing</th><th class="st">Imported</th></tr></thead><tbody>
+{% for s in recent %}<tr><td class="w">{{ s.source }}</td><td class="d">{{ s.first_day|day }} to {{ s.last_day|day }}</td><td class="n">{{ "{:,.2f}".format(s.opening_minor / 100) }}</td><td class="n b">{{ "{:,.2f}".format(s.closing_minor / 100) }}</td><td class="st">{{ s.new_lines }} new lines, by {{ s.imported_by }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if visitor.can_prepare %}
+<details class="add"{% if not visitor.account %} open{% endif %}><summary>Add a bank account</summary>
+<form method="post" action="/import/account" class="stack">{{ token(visitor) }}<label>Name<input name="name" required maxlength="100"></label><label>IBAN or number<input name="number" required maxlength="64" autocomplete="off"></label><label>Currency<input name="currency" value="EUR" required maxlength="3" size="4"></label><button class="btn">Add the account</button></form></details>
+{% endif %}
+</main>
+{% endblock %}

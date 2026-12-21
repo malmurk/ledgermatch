@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_parts.html" import said, sum, decide, result %}
+{% set tab = "review" if item.status == "review" else "" %}
+{% block title %}{{ item.line.payer or "Bank line" }} {{ item.line.amount|money|striptags }}{% endblock %}
+{% block body %}
+<div class="wrap">
+<main id="main" class="main">
+{{ result(done) }}
+<div class="step"><p>{% if item.status == "review" %}<span class="num">{{ place.position + 1 }} of {{ place.total }} to review</span>{% else %}Already decided{% endif %}</p>
+{% if place.previous_id %}<a href="/review/{{ place.previous_id }}" data-key="up">Previous</a>{% endif %}
+{% if place.next_id %}<a href="/review/{{ place.next_id }}" data-key="down">Next</a>{% endif %}
+<a href="/lines?show=review">All as a list</a></div>
+{% if item.line.amount.amount < 0 %}
+<h1><span class="num">{{ item.line.amount|money }}</span> went out to {{ item.line.payer or "an unnamed payer" }}</h1>
+{% else %}
+<h1>{{ item.line.payer or "An unnamed payer" }} paid <span class="num">{{ item.line.amount|money }}</span></h1>
+{% endif %}
+{% if chosen %}
+{{ said(chosen) }}
+{% if sheets|length > 1 %}<p class="picked">Answer {{ answer }} of {{ sheets|length }}. {% for s in sheets if s is not sameas chosen %}<a href="/review/{{ item.line.id }}?answer={{ sheets.index(s) + 1 }}">See answer {{ sheets.index(s) + 1 }}</a> {% endfor %}</p>{% endif %}
+{{ sum(chosen) }}
+<div class="needs"><p>{% if chosen.match.status == "proposed" %}Put forward by {{ chosen.match.proposed_by }}: {% else %}Needs you: {% endif %}{{ chosen.needs_you|join(" ") }}</p></div>
+{{ decide(visitor, chosen, item.line.id, "", blocked, open_day, site.settings.approval_limit|string ~ " " ~ visitor.currency) }}
+{% if unused %}<p class="rest"><span>Other open invoices of this customer:</span>{% for i in unused[:5] %}<span><b>{{ i.number }}</b> <span class="num">{{ i.open|money }}</span></span>{% endfor %}{% if unused|length > 5 %}<span>and {{ unused|length - 5 }} more</span>{% endif %}</p>{% endif %}
+{% elif sheets %}
+<p class="said"><small>The bank says, {{ item.line.booked_on|day }}:</small>{{ item.line.payer }} {{ item.line.text }}</p>
+<h2 class="choose">{{ count(sheets|length, "answer fits", "answers fit") }}. Which one is it?</h2>
+<ol class="answers">
+{% for s in sheets %}
+<li><a href="/review/{{ item.line.id }}?answer={{ loop.index }}" data-key="{{ loop.index }}"><kbd>{{ loop.index }}</kbd><span><b>{{ rule_words(s.match) }}</b>{% for band in s.bands[:4] %}<span>{{ band.title }} {{ band.who }}, {{ band.detail or band.why }}, {{ band.amount|money }}</span>{% endfor %}{% if s.bands|length > 4 %}<span>and {{ s.bands|length - 4 }} more</span>{% endif %}</span></a></li>
+{% endfor %}
+</ol>
+<p class="soft">Nothing is picked for you, because the payment does not say which one is right.</p>
+{% if visitor.can_prepare %}<div class="act"><a class="btn" href="/lines/{{ item.line.id }}/match" data-key="c">None of these, match by hand<kbd>C</kbd></a></div>{% endif %}
+{% else %}
+<p class="said"><small>The bank says, {{ item.line.booked_on|day }}:</small>{{ item.line.payer }} {{ item.line.text }}</p>
+<p class="reason"><b>{{ item.reason|plain }}</b> {{ item.next_step|plain }}</p>
+{% if visitor.can_prepare %}<div class="act"><a class="btn go" href="/lines/{{ item.line.id }}/match" data-key="c">Match by hand<kbd>C</kbd></a></div>{% endif %}
+{% endif %}
+<p class="keys">Keys: up and down for the queue, A to accept, C to change, R to reject.</p>
+</main>
+<aside class="next" aria-label="Review queue"><h2><span class="num">{{ queue.total }}</span> to review</h2>
+{% if jumps[0] %}<a class="jump" href="/review/{{ jumps[0] }}">Earlier lines</a>{% endif %}
+<ol start="{{ queue_start + 1 }}">
+{% for q in queue["items"] %}
+<li><a href="/review/{{ q.line.id }}"{% if q.line.id == item.line.id %} aria-current="true"{% endif %}><b>{{ q.line.payer or "No name" }}</b><em class="num">{{ q.line.amount|money }}</em><span>{{ answers_words(q.matches) }}{% if q.matches[0].status == "proposed" %}, by {{ q.matches[0].proposed_by }}{% endif %}</span></a></li>
+{% endfor %}
+</ol>
+{% if jumps[1] %}<a class="jump" href="/review/{{ jumps[1] }}">Later lines, {{ queue.total - queue_start - queue["items"]|length }} more</a>{% endif %}
+</aside>
+</div>
+{% endblock %}

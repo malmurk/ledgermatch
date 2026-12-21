@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_parts.html" import token %}
+{% block title %}Preview{% endblock %}
+{% block body %}
+<main id="main" class="page wideish">
+{% if said %}
+<h1>This file cannot be imported</h1>
+<p class="wrong" role="alert">{{ said|plain }}</p>
+<p>Nothing was stored from {{ file.filename }}.</p>
+{% else %}
+<h1>{% if new %}{{ "{:,}".format(new) }} new {{ "invoice" if file.kind == "invoices" else "bank line" }}{{ "s" if new != 1 }}{% else %}Nothing new in this file{% endif %}</h1>
+<p class="lead">{{ file.filename }}{% if file.options.account %} for {{ file.options.account }}{% endif %}. {% if known %}{{ "{:,}".format(known) }} {{ "is" if known == 1 else "are" }} there already and will not be added twice. {% endif %}Nothing is stored yet.</p>
+{% endif %}
+{% for s in content.statements %}
+<dl class="check{% if said %} doubt{% endif %}"><div><dt>Opening balance, {{ s.first_day|day }}</dt><dd class="num">{{ s.opening|money }}</dd></div><div><dt>{{ "{:,}".format(s.lines|length) }} lines</dt><dd class="num">{{ moved[loop.index0]|money }}</dd></div><div class="end"><dt>Closing balance on the statement, {{ s.last_day|day }}{% if not said %}<span>It adds up, to the cent</span>{% endif %}</dt><dd class="num">{{ s.closing|money }}</dd></div></dl>
+{% endfor %}
+<div class="act">{% if not said and new %}<form method="post" action="/import/{{ file.id }}/confirm" data-busy="Storing {{ "{:,}".format(new) }} rows">{{ token(visitor) }}<button class="btn go">Import {{ "them" if new != 1 else "it" }}</button></form>{% endif %}
+{% if can_change_columns %}<a class="btn" href="/import/{{ file.id }}?columns=1">Change the columns</a>{% endif %}<a class="btn" href="/import">{{ "Choose another file" if said or not new else "Leave it" }}</a></div>
+{% for s in content.statements %}
+<h2>The first lines</h2><table class="sheet inv"><thead><tr><th class="d">Date</th><th class="w">Payer</th><th class="st">Text</th><th class="n b">Amount</th></tr></thead><tbody>{% for line in s.lines[:12] %}<tr><td class="d">{{ line.booked_on|day }}</td><td class="w">{{ line.payer or "No name" }}</td><td class="st">{{ line.text }}</td><td class="n b">{{ line.amount|money }}</td></tr>{% endfor %}</tbody></table>
+{% endfor %}
+{% if content.invoices %}<h2>The first invoices</h2><table class="sheet inv"><thead><tr><th class="i">Invoice</th><th class="w">Customer</th><th class="d">Issued</th><th class="n b">Amount</th></tr></thead><tbody>{% for i in content.invoices[:12] %}<tr><td class="i"><b>{{ i.number }}</b></td><td class="w">{{ i.customer }}</td><td class="d">{{ i.issued_on|day }}</td><td class="n b">{{ i.amount|money }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+</main>
+{% endblock %}

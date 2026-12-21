@@ -82,12 +82,45 @@ CASES: list[tuple[str, str, list[Change]]] = [
      [("migrations/versions/0001_first_tables.py", "        _forbid_changes(table)\n", "        pass\n")]),
     ("formulas in exports", "test_exports_hold_the_numbers_and_no_formulas",
      [("exports/xlsx.py", 'return "\'" + text if text.startswith(_FORMULA_STARTS) else text', "return text")]),
+    ("WEB a session for every page", "test_every_page_needs_a_session",
+     [("web/site.py", "    if not token:\n        raise SignInNeeded\n", ""),
+      ("web/site.py", "        if session is None:\n            raise SignInNeeded\n",
+       "        if session is None:\n            session = Session(Actor('Ana', Role.APPROVER), 1, None)\n")]),
+    ("WEB a secret in every form", "test_every_form_needs_its_secret",
+     [("web/site.py", "if not isinstance(sent, str) or not hmac", "if False and not hmac")]),
+    ("WEB forms from other websites", "test_a_form_from_another_website",
+     [("web/site.py", "    if not _from_this_site(request):", "    if False:")]),
+    ("WEB limited password tries", "test_wrong_passwords_are_limited",
+     [("services/sign_in.py", "    if recent >= most:", "    if False:")]),
+    ("WEB cookie flags", "test_the_cookie_is_protected",
+     [("web/pages_people.py", "httponly=True, ", "")]),
+    ("WEB sessions stored as hashes", "test_passwords_and_sessions_are_stored",
+     [("services/sign_in.py", "    return hashlib.sha256(token.encode()).hexdigest()", "    return token")]),
+    ("WEB sessions end", "test_a_session_ends_after_its_hours",
+     [("services/sign_in.py", ", sessions.c.expires_at >= _time()", "")]),
+    ("WEB no redirect to other sites", "test_sign_in_stays_on_this_site",
+     [("web/site.py", "    return path if is_ours else otherwise", "    return path")]),
+    ("WEB strict content policy", "test_security_headers_and_no_inline_code",
+     [("web/app.py", "script-src 'self'; ", "script-src 'self' 'unsafe-inline'; ")]),
+    ("WEB bank text is escaped", "test_bank_text_is_shown_as_text",
+     [("web/templates/lines.html", "<span>{{ line.text }}</span>", "<span>{{ line.text|safe }}</span>")]),
+    ("WEB an upload has one owner", "test_an_upload_belongs_to_one_person",
+     [("services/uploads.py", "    mine = (uploads.c.id == upload_id, uploads.c.user_id == who.user_id)\n    row", "    mine = (uploads.c.id == upload_id,)\n    row")]),
+    ("WEB upload size, rows and number", "test_uploads_have_limits",
+     [("web/app.py", "            if seen > most:", "            if False:")]),
+    ("WEB lock needs the month typed", "test_the_lock_says_what_it_does",
+     [("web/pages_books.py", '    if text(form, "confirm") != str(wanted):', "    if False:")]),
 ]  # fmt: skip
 
 
 def run_test(folder: Path, test: str) -> tuple[int, str]:
     """Run one test on the code in the folder. Returns 0 if it passed, 1 if it failed, and why."""
-    environment = {**os.environ, "PYTHONPATH": str(folder), "PYTHONDONTWRITEBYTECODE": "1", "COLUMNS": "400"}
+    environment = {
+        **os.environ,
+        "PYTHONPATH": str(folder),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "COLUMNS": "400",
+    }
     command = [
         sys.executable,
         "-m",
