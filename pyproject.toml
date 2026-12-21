@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ledgermatch"
+version = "0.1.0"
+description = "Bank lines matched to invoices, exceptions explained"
+requires-python = ">=3.12"
+dependencies = [
+  "sqlalchemy>=2.0",
+  "alembic>=1.13",
+  "defusedxml>=0.7.1",
+  "openpyxl>=3.1",
+  "reportlab>=4.2",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+dev = ["pytest>=8", "hypothesis>=6.100", "mypy>=1.13", "types-openpyxl", "types-defusedxml", "pypdf>=5"]
+
+[project.scripts]
+ledgermatch = "ledgermatch.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ledgermatch*"]
+
+[tool.setuptools.package-data]
+ledgermatch = ["migrations/*.mako", "bench/*.json", "exports/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.mypy]
+strict = true
+packages = ["ledgermatch"]
+
+[[tool.mypy.overrides]]
+module = ["reportlab.*"]
+ignore_missing_imports = true
