@@ -41,9 +41,11 @@ def locked_through(conn: Connection) -> date | None:
     return last
 
 
-def first_open_day(conn: Connection, wished: date) -> date:
-    """The wished day, or the first day after the lock if that day is locked."""
-    locked = locked_through(conn)
+def first_open_day(locked: date | None, wished: date) -> date:
+    """The wished day, or the first day after the lock if that day is locked.
+
+    Example: with November locked, 14 November becomes 1 December.
+    """
     if locked is None or wished > locked:
         return wished
     return locked + timedelta(days=1)

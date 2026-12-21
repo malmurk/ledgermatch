@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import Connection, Row, bindparam, func, insert, select, update
+from sqlalchemy import BigInteger, Connection, Row, bindparam, func, insert, select, update
 
 from ledgermatch.domain.book import Book
 from ledgermatch.domain.errors import AlreadyDecided
@@ -28,7 +28,7 @@ from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.imports import find_bank_account
-from ledgermatch.services.ledger import NewEntry, add_entries, first_open_day
+from ledgermatch.services.ledger import NewEntry, add_entries, first_open_day, locked_through
 from ledgermatch.tables import bank_accounts, bank_lines, invoices, match_parts, matches
 from ledgermatch.tables import match_lines as lines_of_match
 
@@ -84,10 +84,11 @@ def run_matching(
 
     _replace_suggestions(conn, account.id, outcome.review.values())
     match_ids = store_proposals(conn, account.id, outcome.automatic, SUGGESTED, BY_RULE)
+    locked = locked_through(conn)
     ready = []
     for match_id, proposal in zip(match_ids, outcome.automatic, strict=True):
         its_lines = [lines[i] for i in proposal.line_ids]
-        day = first_open_day(conn, max(line.booked_on for line in its_lines))
+        day = first_open_day(locked, max(line.booked_on for line in its_lines))
         ready.append(
             ReadyMatch(
                 match_id, account.id, proposal.rule, SUGGESTED, its_lines, proposal.allocations, day
@@ -114,6 +115,29 @@ def run_matching(
 
 
 # Posting
+
+# The three guarded changes. Each WHERE says what must still be true for the change to happen.
+# They are built once, because a run executes them thousands of times.
+_CHANGE_STATUS = (
+    update(matches)
+    .where(matches.c.id == bindparam("wanted_id"))
+    .where(matches.c.status == bindparam("old_status"))
+    .values(status=bindparam("new"), decided_by=bindparam("who"), decided_at=bindparam("time"))
+)
+_TAKE_LINE = (
+    update(bank_lines)
+    .where(bank_lines.c.id == bindparam("wanted_id"))
+    .where(bank_lines.c.match_id.is_(None))
+    .values(match_id=bindparam("new_match"), reason="", next_step="")
+)
+_OPEN_AFTERWARDS = invoices.c.open_minor - bindparam("taken", type_=BigInteger)
+_TAKE_AMOUNT = (
+    update(invoices)
+    .where(invoices.c.id == bindparam("wanted_id"))
+    .where(_OPEN_AFTERWARDS >= 0, _OPEN_AFTERWARDS <= invoices.c.total_minor)
+    .values(open_minor=_OPEN_AFTERWARDS)
+    .returning(invoices.c.number, invoices.c.open_minor)
+)
 
 
 def post_matches(conn: Connection, actor: str, ready: Sequence[ReadyMatch]) -> None:
@@ -147,9 +171,8 @@ def post_matches(conn: Connection, actor: str, ready: Sequence[ReadyMatch]) -> N
 def change_status(conn: Connection, match_id: int, old: str, new: str, actor: str) -> None:
     """Move a match to its next status, but only if it still has the old one."""
     changed = conn.execute(
-        update(matches)
-        .where(matches.c.id == match_id, matches.c.status == old)
-        .values(status=new, decided_by=actor, decided_at=now())
+        _CHANGE_STATUS,
+        {"wanted_id": match_id, "old_status": old, "new": new, "who": actor, "time": now()},
     )
     if changed.rowcount != 1:
         raise AlreadyDecided("Somebody else decided this proposal a moment ago")
@@ -158,11 +181,7 @@ def change_status(conn: Connection, match_id: int, old: str, new: str, actor: st
 def _take_lines(conn: Connection, match: ReadyMatch) -> None:
     """Mark the bank lines as matched, but only if no other match has them."""
     for line in match.lines:
-        changed = conn.execute(
-            update(bank_lines)
-            .where(bank_lines.c.id == line.id, bank_lines.c.match_id.is_(None))
-            .values(match_id=match.id, reason="", next_step="")
-        )
+        changed = conn.execute(_TAKE_LINE, {"wanted_id": line.id, "new_match": match.id})
         if changed.rowcount != 1:
             raise AlreadyDecided("This bank line was matched a moment ago")
 
@@ -178,15 +197,8 @@ def _take_invoice_amounts(
     for part in allocations:
         if part.account is not Account.RECEIVABLES or part.invoice_id is None:
             continue
-        taken = part.amount.to_minor()
-        still_open = invoices.c.open_minor - taken
-        row = conn.execute(
-            update(invoices)
-            .where(invoices.c.id == part.invoice_id)
-            .where(still_open >= 0, still_open <= invoices.c.total_minor)
-            .values(open_minor=still_open)
-            .returning(invoices.c.number, invoices.c.open_minor)
-        ).one_or_none()
+        wanted = {"wanted_id": part.invoice_id, "taken": part.amount.to_minor()}
+        row = conn.execute(_TAKE_AMOUNT, wanted).one_or_none()
         if row is None:
             raise AlreadyDecided("The open amount of the invoice has changed. Look at it again")
         now_open = Money.from_minor(row.open_minor, part.amount.currency)

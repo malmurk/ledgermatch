@@ -1,0 +1,40 @@
+Command: ledgermatch bench
+Date: 2026-12-21. Machine: Windows 11, Python 3.14.7, SQLite file on a local disk.
+
+GENERATED SET: seed 7, 10,000 bank lines, 10,000 invoices
+  kind of line                        right    WRONG  offered    other     none
+  a few cents off                       250        0        0        0        0
+  company with a similar name             0        0        0       92        8
+  exact reference                     4,650        0        0        0        0
+  invoice not imported                    0        0        0       80       20
+  invoice paid in two parts             392        0        8        0        0
+  money out, no invoice                   0        0        0        0      600
+  name and amount only                  966        0       34        0        0
+  number of another customer              0        0        1       23       76
+  paid twice                              0        0      200        0        0
+  part payment                            0        0      150        0        0
+  payout net of fee                     100        0        0        0        0
+  reference inside other text           800        0        0        0        0
+  refund or chargeback                    0        0      150        0        0
+  several invoices, listed              299        0        1        0        0
+  several invoices, not listed            0        0      199        1        0
+  two equal invoices                      0        0      200        0        0
+  typo in the reference                 216        0      282        2        0
+  unknown payer                           0        0        0        0      200
+  matched automatically:        7,673 of 10,000 (76.7%)
+  wrong automatic matches:          0  (target 0)
+  sent to a person:             1,423  (true answer offered: 1,225)
+  exceptions with a reason:       904
+  time, matching only:                         1.00 s
+  time, import + match + post in SQLite:       7.94 s  (target under 10 s)
+
+HELD-OUT SET: 54 bank lines, written before the rules, never tuned on
+  matched automatically:           26 of 54 (48.1%)
+  wrong automatic matches:          0  (target 0)
+  sent to a person:                22  (true answer offered: 17)
+  exceptions with a reason:         6
+  look at: right number and amount but the payer is another known customer: {'other': 1}
+  look at: one amount equals one invoice and also two others: {'other': 1}
+  look at: pays an invoice we have not issued yet, same customer and amount: {'other': 1}
+  look at: a phone number that looks like an invoice number: {'other': 1}
+  look at: two people pay the same amount, one open invoice: {'offered': 1, 'other': 1}

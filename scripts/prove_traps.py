@@ -42,11 +42,11 @@ CASES: list[tuple[str, str, list[Change]]] = [
     ("TRAP two reviewers at once: write lock", "test_two_reviewers_accept_the_same_line_at_once",
      [("database.py", '"BEGIN" if reading else "BEGIN IMMEDIATE"', '"BEGIN"')]),
     ("TRAP two reviewers: old page, same proposal", "test_a_decision_on_an_old_page_is_refused",
-     [("services/matching.py", "matches.c.id == match_id, matches.c.status == old", "matches.c.id == match_id"),
-      ("services/matching.py", "bank_lines.c.id == line.id, bank_lines.c.match_id.is_(None)", "bank_lines.c.id == line.id"),
-      ("services/matching.py", "still_open >= 0, still_open <= invoices.c.total_minor", "still_open <= invoices.c.total_minor")]),
+     [("services/matching.py", '    .where(matches.c.status == bindparam("old_status"))\n', ""),
+      ("services/matching.py", "    .where(bank_lines.c.match_id.is_(None))\n    .values(match_id=bindparam", "    .values(match_id=bindparam"),
+      ("services/matching.py", "_OPEN_AFTERWARDS >= 0, _OPEN_AFTERWARDS <= invoices", "_OPEN_AFTERWARDS <= invoices")]),
     ("TRAP two reviewers: two answers, one line", "test_two_answers_for_one_line_cannot_both_be_posted",
-     [("services/matching.py", "bank_lines.c.id == line.id, bank_lines.c.match_id.is_(None)", "bank_lines.c.id == line.id")]),
+     [("services/matching.py", "    .where(bank_lines.c.match_id.is_(None))\n    .values(match_id=bindparam", "    .values(match_id=bindparam")]),
     ("TRAP crash leaves nothing half-posted", "test_a_crash_in_the_middle", [SPLIT_TRANSACTION]),
     ("TRAP ledger always balances: entries", "TestAnySequenceOfOperations",
      [BALANCE_CHECK, ("domain/journal.py", "for p in entry.postings)\n    return Entry(EntryKind.REVERSAL",
@@ -130,6 +130,7 @@ def main() -> int:
             f"{title:46}{words.get(with_it, 'error'):10}{words.get(without_it, 'error'):12}{test}"
         )
         print(f"    {broken_summary[:150]}")
+        sys.stdout.flush()
         if not noticed:
             print(f"    NOT PROVEN: {summary}")
     return 0 if all_noticed else 1
