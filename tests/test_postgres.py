@@ -150,3 +150,7 @@ def test_edits_are_noticed(desk: test_web.Web, statement: str) -> None:
         conn.exec_driver_sql(statement)
         conn.exec_driver_sql("SET session_replication_role = DEFAULT")
     assert "Something is wrong" in ana.get("/history?check=1").text
+
+
+def test_month_figures(desk: test_web.Web) -> None:
+    test_web.test_the_figures_of_a_month_agree_with_its_sum(desk)

@@ -142,14 +142,15 @@ def month_report(request: Request, month: str = "", locked: int = 0) -> Response
             return page(request, "month.html", report=None, months=[], locked=0)
         wanted = Month.parse(month) if month else months[0]
         report = month_end.build_report(conn, actor, account, wanted)
+        totals = month_end.month_totals(conn, actor, account, report)
         latest = month_end.latest_lock(conn)
         earlier = month_end.earlier_closings(conn, actor, wanted)
         refusal = month_end.why_not_lock(conn, wanted)
     can_reopen = latest is not None and latest.month == str(wanted)
     return page(
         request, "month.html", report=report, months=months, problems=report.problems(),
-        rows=report.rows(), most=_LONGEST_REPORT, locked=locked, refusal=refusal, earlier=earlier,
-        lock=latest if can_reopen else None,
+        rows=report.rows(), parts=report.matched_parts(), most=_LONGEST_REPORT, locked=locked, refusal=refusal, earlier=earlier,
+        lock=latest if can_reopen else None, totals=totals,
     )  # fmt: skip
 
 

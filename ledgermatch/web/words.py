@@ -51,7 +51,12 @@ def figure(amount: Money) -> str:
 
 def narrow_marks(amount: str) -> Markup:
     """Digits get equal widths in a column, commas and points should not. CSS does it for <i>."""
-    marked = str(escape(amount)).replace(",", "<i>,</i>").replace(".", "<i>.</i>")
+    marked = (
+        str(escape(amount))
+        .replace("-", "\N{MINUS SIGN}")
+        .replace(",", "<i>,</i>")
+        .replace(".", "<i>.</i>")
+    )
     return Markup(marked)
 
 
@@ -86,6 +91,30 @@ def plain_words(text: str) -> str:
     """Engine messages write 100.00 EUR and 2026-11-02. Pages show them like everything else."""
     text = _MONEY.sub(lambda m: _sign(m[1], m[2], m[3]), text)
     return _DAY.sub(_day_or_same, text)
+
+
+# The first words of each reason of domain/explain.py, and what fits into one row of a list.
+_SHORT = (
+    ("Money out", "Money out, nothing to reverse", "Supplier bill, bank charge or refund?"),
+    ("The proposal was rejected", "The proposal was rejected", "Match it by hand"),
+    ("An earlier match was undone", "An earlier match was undone", "Match it by hand"),
+    ("Names an invoice number", "Invoice number not in the list", "Import the invoice, then match again"),
+    ("Names", "Pays another amount than named", "Ask about the gap, then match by hand"),
+    ("No reference", "Unknown payer, no reference", "Find out who paid"),
+    ("No invoice of", "No invoices make this amount", "Ask which invoices it covers"),
+)  # fmt: skip
+
+
+def short_reason(reason: str) -> tuple[str, str]:
+    """Reason and next step for a closed row. The open row has the full sentences."""
+    if reason.endswith("which is already paid."):
+        return "Invoice is already paid", "Another invoice, or paid too much?"
+    if reason.endswith("has no invoice open on this date."):
+        return "No invoice open on this date", "Paid in advance? Import new invoices"
+    for start, short, step in _SHORT:
+        if reason.startswith(start):
+            return short, step
+    return plain_words(reason), ""
 
 
 def _day_or_same(found: re.Match[str]) -> str:
@@ -144,4 +173,4 @@ def answers_words(matches: Sequence[MatchView]) -> str:
     """One proposal by its rule, several as a choice."""
     if len(matches) == 1:
         return rule_words(matches[0])
-    return f"{count(len(matches), 'answer', 'answers')}, choose one"
+    return f"{count(len(matches), 'answer fits', 'answers fit')}"

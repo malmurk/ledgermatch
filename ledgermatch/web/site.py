@@ -217,6 +217,7 @@ templates.env.globals.update(
     answers_words=words.answers_words,
     count=words.count,
     status_words=words.STATUS_WORDS,
+    short_reason=words.short_reason,
 )
 templates.env.filters.update(
     money=words.money_html, figure=words.figure_html, day=words.day, moment=words.moment,
@@ -231,7 +232,8 @@ def page(request: Request, template: str, status: int = 200, /, **context: Any) 
     context.update(site=site, visitor=visitor, path=request.url.path)
     if visitor is not None and visitor.account:
         with site.database.reading() as conn:
-            context["totals"] = lists.status_totals(conn, visitor.actor, visitor.account)
+            if "totals" not in context:  # the month page brings the figures of its month
+                context["totals"] = lists.status_totals(conn, visitor.actor, visitor.account)
             context["covered"] = lists.first_and_last_day(conn, visitor.actor, visitor.account)
     return templates.TemplateResponse(request, template, context, status_code=status)
 

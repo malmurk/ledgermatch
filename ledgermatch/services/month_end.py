@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from datetime import date, timedelta
+from typing import Any
 
-from sqlalchemy import Connection, Row, Select, exists, func, insert, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Row,
+    Select,
+    and_,
+    case,
+    exists,
+    func,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy.orm import aliased
 
 from ledgermatch.domain.errors import AlreadyDecided, InvalidRequest, NotFound, PeriodLocked
@@ -17,6 +31,15 @@ from ledgermatch.services import audit_log, proof
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.imports import find_bank_account
 from ledgermatch.services.ledger import balance_minor, check_ledger, locked_through
+from ledgermatch.services.lists import (
+    MATCHED,
+    REVIEW,
+    UNMATCHED,
+    Total,
+    out_of,
+    to_total,
+    waiting_ids,
+)
 from ledgermatch.tables import (
     bank_accounts,
     bank_lines,
@@ -95,29 +118,71 @@ def _stated_closing(
     return None if minor is None else Money.from_minor(minor, account.currency)
 
 
-def _unmatched_items(
-    conn: Connection, account: Row[tuple[object, ...]], month: Month
-) -> tuple[ReportItem, ...]:
-    """Lines that had no match in the ledger at the end of the month, whatever came later."""
+def month_totals(
+    conn: Connection, actor: Actor, account_name: str, report: MonthEndReport
+) -> dict[str, Total]:
+    """The three tabs for one month, so that they agree with its report to the cent.
+
+    Matched + to review + unmatched = closing - opening + what was unmatched before.
+    """
+    actor.must_be_allowed_to(Permission.READ)
+    account = find_bank_account(conn, account_name)
+    month, line = report.month, bank_lines.c
+    waits = and_(line.match_id.is_(None), line.id.in_(waiting_ids(account.id)))
+    minor = line.amount_minor
+    amounts = func.count(), func.sum(minor), func.sum(out_of(minor))
+
+    def add_up(rows: Iterable[Sequence[Any]]) -> Total:
+        found = [[int(x) for x in row] for row in rows]
+        count, both, out = (sum(column) for column in zip((0, 0, 0), *found, strict=True))
+        return to_total(count, both, out, account.currency)
+
+    def select_total(*wanted: ColumnElement[bool]) -> Total:
+        query = select(*amounts).where(*wanted).group_by(line.bank_account_id)
+        return add_up(conn.execute(query))
+
+    is_waiting = case((waits, 1), else_=0).label("waiting")
+    by_status = select(is_waiting, *amounts).where(*_open_on(account, month.last_day))
+    after = conn.execute(by_status.group_by(is_waiting)).all()
+    review, unmatched = (add_up(row[1:] for row in after if row[0] == n) for n in (1, 0))
+    before = select_total(*_open_on(account, month.first_day - timedelta(days=1)))
+    booked = line.booked_on.between(month.first_day, month.last_day)
+    new = select_total(line.bank_account_id == account.id, booked)
+    matched = Total(
+        before.count + new.count - review.count - unmatched.count,
+        report.matched,
+        before.out + new.out - review.out - unmatched.out,
+    )
+    return {MATCHED: matched, REVIEW: review, UNMATCHED: unmatched}
+
+
+def _open_on(account: Row[tuple[object, ...]], day: date) -> list[ColumnElement[bool]]:
+    """Picks the lines that had no match in the ledger at the end of a day, whatever came later."""
     entry, reversal = aliased(journal_entries), aliased(journal_entries)
     reversed_by_then = exists().where(
-        reversal.c.reverses_id == entry.c.id, reversal.c.posted_on <= month.last_day
+        reversal.c.reverses_id == entry.c.id, reversal.c.posted_on <= day
     )
     matched_by_then = (
         exists()
         .where(match_lines.c.bank_line_id == bank_lines.c.id)
         .where(entry.c.match_id == match_lines.c.match_id)
         .where(entry.c.kind == EntryKind.MATCH.value)
-        .where(entry.c.posted_on <= month.last_day)
+        .where(entry.c.posted_on <= day)
         .where(~reversed_by_then)
     )
-    wanted = (bank_lines.c.booked_on, bank_lines.c.amount_minor, bank_lines.c.payer)
-    query = select(*wanted, bank_lines.c.text, bank_lines.c.reason.label("note")).where(
+    return [
         bank_lines.c.bank_account_id == account.id,
-        bank_lines.c.booked_on <= month.last_day,
+        bank_lines.c.booked_on <= day,
         ~matched_by_then,
-    )
-    return _to_items(conn, query, account.currency)
+    ]
+
+
+def _unmatched_items(
+    conn: Connection, account: Row[tuple[object, ...]], month: Month
+) -> tuple[ReportItem, ...]:
+    wanted = (bank_lines.c.booked_on, bank_lines.c.amount_minor, bank_lines.c.payer)
+    query = select(*wanted, bank_lines.c.text, bank_lines.c.reason.label("note"))
+    return _to_items(conn, query.where(*_open_on(account, month.last_day)), account.currency)
 
 
 def _difference_items(

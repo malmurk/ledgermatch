@@ -552,3 +552,64 @@ def test_twelve_invoices_get_four_colours_and_then_numbers() -> None:
     marked = [s for s in sheet.said[0].text if s.piece]
     assert [s.piece for s in marked] == pieces
     assert "".join(s.text for s in sheet.said[0].text) == text
+
+
+# The figures at the top, and the lists
+
+
+def test_the_figures_of_a_month_agree_with_its_sum(web: Web) -> None:
+    """Also when a line waits over the end of a month, is matched later, and is undone again."""
+    from ledgermatch.domain.month_end import Month
+    from ledgermatch.services import month_end
+
+    office = web.office
+    ana = web.browser("Ana")
+
+    def check(month: int) -> None:
+        with office.db.reading() as conn:
+            report = month_end.build_report(conn, office.ana, "Main", Month(2026, month))
+            tabs = month_end.month_totals(conn, office.ana, "Main", report)
+        shown = tabs["matched"].money + tabs["review"].money + tabs["unmatched"].money
+        assert shown == report.closing - report.opening + report.unmatched_before
+        assert tabs["review"].money + tabs["unmatched"].money == report.unmatched_after
+        assert tabs["review"].count + tabs["unmatched"].count == len(report.unmatched_items)
+        rows = dict(report.rows())
+        parts = [rows[words] for words, _ in report.matched_parts()]
+        assert sum(p.to_minor() for p in parts) == tabs["matched"].money.to_minor()
+        assert tabs["matched"].count >= 0
+
+    check(11)
+    assert ana.post("/month/2026-11/lock", {"confirm": "2026-11"}).status_code == 303
+    moss = review_id(web, "MOSS TILES")
+    ana.post(f"/matches/{moss}/accept", {"posted_on": "2026-12-01"})
+    check(11)
+    check(12)
+    ana.post(f"/matches/{moss}/undo", {"reason": "wrong", "posted_on": "2026-12-02"})
+    check(11)
+    check(12)
+
+
+def test_the_demo_figures_agree_and_its_lists_are_varied(tmp_path: Path) -> None:
+    from ledgermatch.domain.month_end import Month
+    from ledgermatch.domain.roles import Actor
+    from ledgermatch.services import lists, month_end
+    from ledgermatch.web.words import short_reason
+
+    demo = Demo(tmp_path, minutes=60)
+    vic = Actor("Vic", Role.VIEWER)
+    try:
+        with demo.site.database.reading() as conn:
+            report = month_end.build_report(conn, vic, "Main account", Month(2026, 11))
+            tabs = month_end.month_totals(conn, vic, "Main account", report)
+            open_lines = lists.list_lines(conn, vic, "Main account", "unmatched").items
+        moved = report.closing - report.opening
+        assert tabs["matched"].money + tabs["review"].money + tabs["unmatched"].money == moved
+        assert len({short_reason(i.reason)[0] for i in open_lines[:16]}) >= 4
+        bills = [i.line.payer for i in open_lines if i.line.text == "monthly bill"]
+        assert bills and len(bills) == len(set(bills))
+        for item in open_lines:
+            reason, step = short_reason(item.reason)
+            assert step and len(reason) <= 40 and len(step) <= 45
+            assert item.line.payer not in reason
+    finally:
+        demo.site.database.engine.dispose()

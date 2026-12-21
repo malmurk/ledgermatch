@@ -44,9 +44,10 @@
 {% endif %}
 </header>
 {% if totals %}
+<div class="scope"><p>{% if report %}Bank lines of {{ "{:%B %Y}".format(report.month.last_day) }}, as on its last day{% elif covered %}All bank lines, {{ covered[0]|day }} to {{ covered[1]|day }}{% else %}All bank lines{% endif %}</p>{% block keys %}{% endblock %}</div>
 <nav class="tot" aria-label="Bank lines of {{ visitor.account }}">
 {% for key, words, href in (("matched", "Matched", "/lines?show=matched"), ("review", "To review", "/review"), ("unmatched", "Unmatched", "/lines?show=unmatched")) %}
-<a href="{{ href }}"{% if tab|default("") == key %} aria-current="true"{% endif %}><b>{{ "{:,}".format(totals[key].count) }}</b><strong>{{ words }}</strong><span class="num">{{ totals[key].money|money }}</span></a>
+<a href="{{ href }}"{% if tab|default("") == key %} aria-current="true"{% endif %}><b>{{ "{:,}".format(totals[key].count) }}</b><strong>{{ words }}</strong>{% if key == "unmatched" %}<span><span class="num">{{ totals[key].into|money }}</span> in, <span class="num">{{ (-totals[key].out)|money }}</span> out</span>{% else %}<span class="num">{{ totals[key].money|money }}</span>{% endif %}</a>
 {% endfor %}
 </nav>
 {% endif %}

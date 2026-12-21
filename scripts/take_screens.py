@@ -1,8 +1,8 @@
-"""Takes a picture of every screen at two widths into docs/screens.
+"""Takes a picture of every screen at five widths into docs/screens.
 
 The site runs in a thread of this program and ends with it, so nothing is left running.
 
-    python scripts/take_screens.py                    390 and 1280 px, all screens
+    python scripts/take_screens.py                    all widths, all screens
     python scripts/take_screens.py 768,1920 review    other widths, only names with "review"
 """
 
@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from playwright.sync_api import Browser, Page, sync_playwright
 
+from ledgermatch.bench.generator import _FIRST, _SECOND
 from ledgermatch.demo import PEOPLE, Demo, running_demo
 from ledgermatch.services import lists
 
@@ -123,11 +125,60 @@ def take(browser: Browser, demo: Demo, base: str, width: int, word: str, folder:
             shoot(page, name, width)
     if word in "import-preview":
         shoot_import(page, demo, base, folder, width)
+    if word in "matching-runs":
+        shoot_loading(page, base, width)
+    if word in "queue-of-500":
+        shoot_long_queue(page, demo, base, width)
+        demo.start_over()
     context.close()
 
 
+def shoot_loading(page: Page, base: str, width: int) -> None:
+    """The answer of the server is held back, so that the waiting state can be seen."""
+    page.goto(f"{base}/lines")
+    page.route("**/match", lambda route: None)
+    page.get_by_role("button", name="Run the matching").click()
+    page.wait_for_selector(".busy span")
+    shoot(page, "matching-runs", width)
+    page.unroute("**/match")
+
+
+def shoot_long_queue(page: Page, demo: Demo, base: str, width: int) -> None:
+    """500 more payments, each with two equal invoices, so that a person must choose."""
+    from ledgermatch.demo import MAIN, eur
+    from ledgermatch.domain.roles import Actor, Role
+    from ledgermatch.domain.statement import Statement, StatementLine
+    from ledgermatch.importers.invoices import NewInvoice
+    from ledgermatch.services import imports, matching, month_end
+
+    pat, ana = Actor("Pat", Role.PREPARER), Actor("Ana", Role.APPROVER)
+    day, database = date(2026, 12, 1), demo.site.database
+    names = [f"{a} {b}" for a in _FIRST for b in _SECOND][:500]
+    new = [
+        NewInvoice(f"INV-{300000 + 2 * n + k}", name, date(2026, 11, 1), eur(f"{100 + n}.00"))
+        for n, name in enumerate(names)
+        for k in (0, 1)
+    ]
+    lines = tuple(
+        StatementLine(day, eur(f"{100 + n}.00"), name.upper(), "") for n, name in enumerate(names)
+    )
+    with database.writing() as conn:
+        opening = month_end.build_report(conn, ana, MAIN, month_end.Month(2026, 11)).closing
+        closing = opening
+        for line in lines:
+            closing = closing + line.amount
+        imports.import_invoices(conn, pat, new, "many.csv")
+        many = Statement("", day, day, opening, closing, lines)
+        imports.import_statement(conn, pat, MAIN, many, "many.csv")
+    matching.run_matching(database, ana, MAIN, demo.site.settings.matching)
+    page.goto(f"{base}/review")
+    shoot(page, "queue-of-500", width)
+
+
 def main() -> None:
-    widths = [int(w) for w in (sys.argv[1] if len(sys.argv) > 1 else "390,1280").split(",")]
+    widths = [
+        int(w) for w in (sys.argv[1] if len(sys.argv) > 1 else "390,768,1280,1440,1920").split(",")
+    ]
     word = sys.argv[2] if len(sys.argv) > 2 else ""
     OUT.mkdir(parents=True, exist_ok=True)
     with (

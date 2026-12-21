@@ -118,6 +118,16 @@ class MonthEndReport:
             ("Closing balance", self.closing),
         ]
 
+    def matched_parts(self) -> list[tuple[str, Money]]:
+        """The rows that make up the matched money, without the empty ones."""
+        found = [(words, self.movements.get(acc)) for acc, words in _DESTINATIONS]
+        return [(words, amount) for words, amount in found if amount and not amount.is_zero()]
+
+    @property
+    def matched(self) -> Money:
+        """What left the unmatched money: invoices, fees, differences, credit and refunds."""
+        return total(self.movements.values(), self.opening.currency)
+
     def problems(self) -> list[str]:
         """Everything that does not add up. An empty list means the report balances."""
         found = []

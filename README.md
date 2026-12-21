@@ -94,7 +94,7 @@ cases separately. The full output with date and machine is in `docs/BENCHMARK.tx
 | Sent to a person | 1,423 | 22 |
 | Exceptions with a reason | 904 | 6 |
 
-The full run with import, matching and posting took 6.63 s (median of five, worst 7.28 s). The
+The full run with import, matching and posting took 5.17 s (median of five, worst 5.23 s). The
 target is 10 s.
 
 Both sets are generated or written for this project, none of it is real bank data. The held-out cases in
@@ -102,9 +102,9 @@ Both sets are generated or written for this project, none of it is real bank dat
 history shows, and were not changed afterwards. They were written by the same author as the rules, so
 they are not an independent test.
 
-On the same 10,000 lines the slowest page is month-end: 126 ms in the middle, 95 of 100 requests under
-152 ms, the worst 261 ms. The target is 95 of 100 under 200 ms. On a machine that was busy with other
-work one run in five missed it, with 236 ms. All pages and query plans: `docs/PAGES.txt`.
+On the same 10,000 lines the slowest page is month-end: 104 ms in the middle, 95 of 100 requests under
+160 ms, the worst 188 ms. The target is 95 of 100 under 200 ms. On a machine that is busy with other
+work this page can miss it. All pages and query plans: `docs/PAGES.txt`.
 
 ## What it does not do, and what is not proven
 
@@ -132,7 +132,7 @@ work one run in five missed it, with 236 ms. All pages and query plans: `docs/PA
 
 - `docs/HOW-IT-WORKS.md`: data model, the path of one bank line, why Decimal, why append-only
 - `docs/SERVICE.md`: every operation, its errors, and who may call it
-- `docs/screens`: every screen at 390, 768, 1280 and 1920 pixels
+- `docs/screens`: every screen at 390, 768, 1280, 1440 and 1920 pixels
 
 Not written here: htmx (`ledgermatch/web/static/HTMX-LICENSE`), the font Schibsted Grotesk
 (`ledgermatch/web/static/fonts/schibsted-grotesk-OFL.txt`), and DejaVu Sans in the PDF

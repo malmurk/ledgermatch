@@ -3,18 +3,18 @@ Date: 2026-12-22. Machine: Windows 11, Python 3.14.7, SQLite file on a local dis
 10,000 bank lines, 10,000 invoices. 150 requests a page.
 
 page                                median   95 of 100     worst   queries
-review, middle of the queue          41 ms       48 ms     54 ms        44
-bank lines                           24 ms       30 ms     43 ms        16
-bank lines, last page                23 ms       30 ms    100 ms        16
-bank lines, to review                22 ms       32 ms     81 ms        16
-bank lines, unmatched                18 ms       27 ms     46 ms        16
-bank lines, search                   35 ms       42 ms     93 ms        16
-bank lines, one open                 26 ms       32 ms    105 ms        16
-match by hand                        42 ms       51 ms     52 ms        22
-invoices                             16 ms       21 ms     23 ms        10
-month-end                           126 ms      152 ms    261 ms        18
-history                              18 ms       24 ms    115 ms        10
-import                               14 ms       18 ms     20 ms        11
+review, middle of the queue          31 ms       42 ms     47 ms        44
+bank lines                           18 ms       24 ms     72 ms        16
+bank lines, last page                18 ms       22 ms     32 ms        16
+bank lines, to review                20 ms       24 ms     71 ms        16
+bank lines, unmatched                16 ms       18 ms     69 ms        16
+bank lines, search                   24 ms       29 ms     33 ms        16
+bank lines, one open                 18 ms       22 ms     76 ms        16
+match by hand                        29 ms       31 ms     40 ms        22
+invoices                             14 ms       16 ms     18 ms        10
+month-end                           104 ms      160 ms    188 ms        24
+history                              14 ms       17 ms     77 ms        10
+import                               11 ms       13 ms     15 ms        11
 
 Target: 95 of 100 requests under 200 ms. Met.
 
@@ -162,19 +162,19 @@ review, middle of the queue: /review/5192
   SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
       SEARCH invoices USING INDEX ix_invoices_customer (customer=? AND open_minor>?)
       USE TEMP B-TREE FOR ORDER BY
-  SELECT max(period_locks.last_day) AS max_1 FROM period_locks
+  SELECT max(period_locks.last_day) AS max_1 FROM period_locks WHERE period_locks.reopened_at IS NULL
       SEARCH period_locks
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -216,15 +216,15 @@ bank lines: /lines
       SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -266,15 +266,15 @@ bank lines, last page: /lines?page=200
       SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -324,15 +324,15 @@ bank lines, to review: /lines?show=review
       SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -402,15 +402,15 @@ bank lines, unmatched: /lines?show=unmatched
       CREATE BLOOM FILTER
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -452,15 +452,15 @@ bank lines, search: /lines?q=INV-1
       SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -502,15 +502,15 @@ bank lines, one open: /lines?open=5192
       SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -571,15 +571,15 @@ match by hand: /lines/5192/match
       USE TEMP B-TREE FOR ORDER BY
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -602,15 +602,15 @@ invoices: /invoices
       SCAN invoices USING INDEX ix_invoices_by_day
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -633,6 +633,8 @@ month-end: /month?month=2026-11
       SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT period_locks.report FROM period_locks WHERE period_locks.month = ? AND period_locks.reopened_at IS NULL
+      SCAN period_locks
   SELECT postings.account, sum(postings.amount_minor) AS minor FROM postings JOIN journal_entries ON journal_entries.id = postings.entry_id WHERE journa...
       SEARCH journal_entries USING COVERING INDEX ix_journal_entries_posted_on (bank_account_id=? AND posted_on>? AND posted_on<?)
       SEARCH postings USING INDEX ix_postings_entry_id (entry_id=?)
@@ -643,7 +645,7 @@ month-end: /month?month=2026-11
   SELECT coalesce(sum(postings.amount_minor), ?) AS coalesce_1 FROM postings JOIN journal_entries ON journal_entries.id = postings.entry_id WHERE journa...
       SEARCH journal_entries USING COVERING INDEX ix_journal_entries_posted_on (bank_account_id=? AND posted_on<?)
       SEARCH postings USING INDEX ix_postings_entry_id (entry_id=?)
-  SELECT max(period_locks.last_day) AS max_1 FROM period_locks
+  SELECT max(period_locks.last_day) AS max_1 FROM period_locks WHERE period_locks.reopened_at IS NULL
       SEARCH period_locks
   SELECT statements.closing_minor FROM statements WHERE statements.bank_account_id = ? AND statements.last_day = ? ORDER BY statements.id DESC LIMIT ? O...
       SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
@@ -654,27 +656,56 @@ month-end: /month?month=2026-11
       SEARCH journal_entries_1 USING INDEX ix_journal_entries_match_id (match_id=?)
       CORRELATED SCALAR SUBQUERY 1
       SEARCH journal_entries_2 USING INDEX sqlite_autoindex_journal_entries_1 (reverses_id=?)
-  SELECT bank_lines.id, bank_lines.booked_on, match_parts.amount_minor, bank_lines.payer, bank_lines.text, journal_entries.kind AS note FROM bank_lines ...
-      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
-      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
-      SEARCH journal_entries USING INDEX ix_journal_entries_match_id (match_id=?)
+  SELECT bank_lines.booked_on, anon_1.amount_minor, bank_lines.payer, bank_lines.text, anon_1.note FROM (SELECT journal_entries.match_id AS match_id, jo...
+      CO-ROUTINE anon_1
+      SEARCH journal_entries USING INDEX ix_journal_entries_posted_on (bank_account_id=? AND posted_on>? AND posted_on<?)
+      SEARCH postings USING INDEX ix_postings_entry_id (entry_id=?)
+      USE TEMP B-TREE FOR GROUP BY
+      MATERIALIZE anon_2
+      SCAN match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1
+      SCAN anon_2
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      BLOOM FILTER ON anon_1 (match_id=?)
+      SEARCH anon_1 USING AUTOMATIC COVERING INDEX (match_id=?)
+      USE TEMP B-TREE FOR ORDER BY
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
-      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
-      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+  SELECT CASE WHEN (bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lines.bank_line_id FROM match_lines JOIN matches ON matches.id = matc...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=? AND booked_on<?)
+      CORRELATED SCALAR SUBQUERY 3
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH journal_entries_1 USING INDEX ix_journal_entries_match_id (match_id=?)
+      CORRELATED SCALAR SUBQUERY 2
+      SEARCH journal_entries_2 USING INDEX sqlite_autoindex_journal_entries_1 (reverses_id=?)
+      USE TEMP B-TREE FOR GROUP BY
+      LIST SUBQUERY 4
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
-      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
-      LIST SUBQUERY 1
-      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
-      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
-      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, sum(bank_lines.amount_minor) AS sum_1, sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_lines.amount_minor ELSE ? END...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=? AND booked_on<?)
+      CORRELATED SCALAR SUBQUERY 2
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH journal_entries_1 USING INDEX ix_journal_entries_match_id (match_id=?)
+      CORRELATED SCALAR SUBQUERY 1
+      SEARCH journal_entries_2 USING INDEX sqlite_autoindex_journal_entries_1 (reverses_id=?)
+  SELECT count(*) AS count_1, sum(bank_lines.amount_minor) AS sum_1, sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_lines.amount_minor ELSE ? END...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=? AND booked_on>? AND booked_on<?)
+  SELECT period_locks.id, period_locks.month, period_locks.last_day, period_locks.locked_by, period_locks.locked_at, period_locks.report, period_locks.a...
+      SCAN period_locks
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT period_locks.id, period_locks.month, period_locks.last_day, period_locks.locked_by, period_locks.locked_at, period_locks.report, period_locks.a...
+      SCAN period_locks
+  SELECT max(period_locks.last_day) AS max_1 FROM period_locks WHERE period_locks.reopened_at IS NULL
+      SEARCH period_locks
+  SELECT max(period_locks.last_day) AS max_1 FROM period_locks WHERE period_locks.reopened_at IS NULL
+      SEARCH period_locks
+  SELECT min(statements.first_day) AS min_1 FROM statements
+      SEARCH statements
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
   SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
@@ -692,15 +723,15 @@ history: /history
       SCAN audit_records
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
@@ -725,15 +756,15 @@ import: /import
       SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
   SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
       SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
       SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
       CREATE BLOOM FILTER
-  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1, coalesce(sum(CASE WHEN (bank_lines.amount_minor < ?) THEN bank_li...
       SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
       LIST SUBQUERY 1
       SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import ColumnElement, Connection, Row, Select, and_, func, or_, select
+from sqlalchemy import ColumnElement, Connection, Row, Select, and_, case, func, or_, select
 
 from ledgermatch.domain.errors import InvalidRequest, NotFound
 from ledgermatch.domain.money import Money, digits_of
@@ -24,8 +24,23 @@ MATCHED, REVIEW, UNMATCHED, ALL = "matched", "review", "unmatched", "all"
 
 @dataclass(frozen=True, slots=True)
 class Total:
+    """Bank lines and their money. `out` is the part that left the account, zero or less."""
+
     count: int
     money: Money
+    out: Money
+
+    @property
+    def into(self) -> Money:
+        return self.money - self.out
+
+
+def to_total(count: int, minor: int, out_minor: int, currency: str) -> Total:
+    return Total(count, Money.from_minor(minor, currency), Money.from_minor(out_minor, currency))
+
+
+def out_of(amount: ColumnElement[int]) -> ColumnElement[int]:
+    return case((amount < 0, amount), else_=0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +60,7 @@ class Page[T]:
     total: int
 
 
-def _waiting_ids(account_id: int) -> Select[tuple[int]]:
+def waiting_ids(account_id: int) -> Select[tuple[int]]:
     """The bank lines with a proposal that somebody must decide about."""
     return (
         select(match_lines.c.bank_line_id)
@@ -60,7 +75,7 @@ def _with_status(account_id: int, show: str) -> list[ColumnElement[bool]]:
         return mine
     if show == MATCHED:
         return [*mine, bank_lines.c.match_id.is_not(None)]
-    waits = bank_lines.c.id.in_(_waiting_ids(account_id))
+    waits = bank_lines.c.id.in_(waiting_ids(account_id))
     if show == REVIEW:
         return [*mine, bank_lines.c.match_id.is_(None), waits]
     if show == UNMATCHED:
@@ -72,16 +87,18 @@ def status_totals(conn: Connection, actor: Actor, account_name: str) -> dict[str
     """How many lines are matched, to review and unmatched, and how much money that is."""
     actor.must_be_allowed_to(Permission.READ)
     account = find_bank_account(conn, account_name)
-    amount = func.coalesce(func.sum(bank_lines.c.amount_minor), 0)
+    minor = bank_lines.c.amount_minor
+    amount = func.coalesce(func.sum(minor), 0), func.coalesce(func.sum(out_of(minor)), 0)
     result = {}
     for show in (ALL, REVIEW, UNMATCHED):
-        query = select(func.count(), amount).where(*_with_status(account.id, show))
-        count, minor = conn.execute(query).one()
-        result[show] = Total(count, Money.from_minor(int(minor), account.currency))
+        query = select(func.count(), *amount).where(*_with_status(account.id, show))
+        count, both, out = conn.execute(query).one()
+        result[show] = to_total(count, int(both), int(out), account.currency)
     rest = result[REVIEW], result[UNMATCHED]
     result[MATCHED] = Total(
         result[ALL].count - rest[0].count - rest[1].count,
         result[ALL].money - rest[0].money - rest[1].money,
+        result[ALL].out - rest[0].out - rest[1].out,
     )
     return result
 

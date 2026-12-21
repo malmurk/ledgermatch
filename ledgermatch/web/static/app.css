@@ -40,7 +40,9 @@ kbd{font:inherit;font-size:13px;font-weight:700;border:1.5px solid currentColor;
 .menu .pick{display:grid;gap:6px;width:100%}
 .small{display:none}
 .tot{display:grid;grid-template-columns:1fr 1fr 1fr;border-top:3px solid var(--ink);border-bottom:3px solid var(--ink)}
-.tot a{text-decoration:none;padding:12px var(--side) 13px;display:grid;grid-template-columns:auto 1fr;column-gap:14px;align-items:center;border-left:1px solid var(--line)}
+.num{white-space:nowrap}
+.scope{display:flex;justify-content:space-between;gap:20px;padding:0 var(--side) 5px;font-size:14px;color:var(--soft)}.scope .keys{margin:0;font-size:14px}
+.tot a{text-decoration:none;padding:7px var(--side) 8px;display:grid;grid-template-columns:auto 1fr;column-gap:14px;align-items:center;border-left:1px solid var(--line)}
 .tot a:first-child{border:0}
 .tot a:hover strong{text-decoration:underline;text-underline-offset:4px}
 .tot b{font-size:50px;line-height:1;font-weight:900;letter-spacing:-.03em;grid-row:1/3}
@@ -158,11 +160,11 @@ mark sup{font-size:.65em;line-height:0;margin-left:3px}
 .wrong,.warn{border-color:var(--bad);background:#FCEDEB;margin-top:16px}
 .wrong ul,.warn ul{list-style:disc;padding-left:20px}
 .warn{font-size:18px}
-.warn b{font-size:22px;color:var(--bad)}
+.warn b{font-size:22px;color:var(--bad)}.warn li b{font-size:inherit}
 .bad{color:var(--bad);font-weight:600}
 
 /* Lists */
-.list{padding:20px 0 40px}
+.list{padding:10px 0 40px}.list>.head{margin-bottom:6px}
 .list>.done,.list>.wrong{margin-left:var(--side);margin-right:var(--side)}
 .head{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;margin-bottom:14px}
 .list>.head{padding:0 var(--side)}
@@ -179,13 +181,15 @@ mark sup{font-size:.65em;line-height:0;margin-left:3px}
 .rows{table-layout:fixed}
 .sheet th{text-align:left;font-weight:700;font-size:15px;height:36px;padding:0 10px;border-bottom:2px solid var(--ink);background:#fff;position:sticky;top:0;z-index:1}
 .sheet td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-.rows>tbody>tr>td{height:39px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rows>tbody>tr>td{height:31px;padding-top:3px;padding-bottom:3px;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sheet .n{text-align:right;white-space:nowrap}
 .sheet td.n{font-weight:600}
 .list .sheet td:first-child,.list .sheet th:first-child{padding-left:var(--side)}
 .list .sheet td:last-child,.list .sheet th:last-child{padding-right:var(--side)}
-.rows .d{width:calc(70px + var(--side))}.rows .t{width:25%}.rows th.n{width:122px}.rows th.b{width:calc(104px + var(--side))}.rows .st{width:19%;white-space:normal;border-left:1px solid var(--line)}.rows .i{width:196px;border-left:1px solid var(--line)}.rows .to{border-left:1px solid var(--line);color:var(--soft)}
-.rows .unmatched .to{white-space:normal}
+.rows .d{width:calc(70px + var(--side))}.rows .t{width:21%}.rows th.n{width:122px}.rows th.b{width:calc(104px + var(--side))}.rows .st{width:23%;border-left:1px solid var(--line)}.rows .i{width:196px;border-left:1px solid var(--line)}.rows .to{border-left:1px solid var(--line);color:var(--soft)}
+@media (min-width:701px){.rows>tbody:not(.open)>tr>td.n{background:var(--desk)}.rows .review td:first-child{box-shadow:inset 4px 0 var(--ink)}}
+.rows .matched .t a,.rows .matched td.n{font-weight:400}.rows .matched .st{color:var(--soft)}
+.un .bad{color:var(--ink);font-weight:700}
 .un .t,.un .st{width:27%}.un .i{width:auto}
 .rows .t a{font-weight:600;text-decoration:none}
 .rows .t span{color:var(--soft)}
@@ -279,6 +283,8 @@ legend{font-weight:700;padding:0 0 8px}
 @media (min-width:1600px){:root{--side:48px}.wrap{grid-template-columns:minmax(0,1fr) 440px}.main{max-width:1400px}}
 @media (max-width:1180px){.rows .w,.rows .b,.rows th.b{width:0;padding:0!important;overflow:hidden;font-size:0}.un .t,.un .st{width:22%}.rows .i{width:190px}.un .i{width:auto}.un .to{padding-right:var(--side)}.nav{gap:16px}.top{gap:20px}.band .why{font-size:15px}.eq em{font-size:48px}.band em{font-size:36px}}
 @media (max-width:1000px){
+.scope .keys{display:none}.tot a{padding-left:20px;padding-right:12px}.tot b{font-size:38px}
+.rows>tbody>tr>td:is(.st,.to){white-space:normal}
 .wrap{display:block}.next{display:none}
 .fold{grid-template-columns:1fr 1fr}.fold .books{grid-column:1/-1}
 .sum{grid-template-columns:auto minmax(0,1fr) auto}.band .why{grid-column:2;grid-row:2}.band em{grid-column:3;grid-row:1/3}.band b{grid-row:1/3}.loose p{grid-column:1/3}.loose em{grid-row:1}

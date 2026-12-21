@@ -86,6 +86,7 @@ def _hand_written_invoices() -> list[NewInvoice]:
         _invoice(204301, "Meridian Harbour Festival Association", date(2026, 10, 6), "3400.00"),
         _invoice(204310, "Cedar Park Schools", date(2026, 10, 8), "4120.50"),
         _invoice(204311, "Cedar Park Schools", date(2026, 10, 9), "2220.00"),
+        _invoice(204320, "Tamar Glass", date(2026, 10, 12), "1980.00"),
         _invoice(203001, "Juno Interiors", date(2026, 9, 3), "1500.00"),
         _invoice(203002, "Brightwater Marina", date(2026, 9, 7), "1185.00"),
         _invoice(203003, "Oriel Lighting", date(2026, 9, 11), "2053.60"),
@@ -113,8 +114,33 @@ def _november(generated: list[StatementLine]) -> list[StatementLine]:
         StatementLine(first, eur("1700.00"), "MERIDIAN HARBOUR FESTIVAL ASSOCIATION", _LONG_TEXT),
         StatementLine(first, eur("6340.50"), "CEDAR PARK SCHOOLS", ""),
     ]
-    rest = [x for x in generated if x.booked_on > first]
-    return top + rest
+    rest = [x for x in _one_bill_a_month(generated) if x.booked_on > first]
+    return top + rest + _left_open()
+
+
+def _one_bill_a_month(generated: list[StatementLine]) -> list[StatementLine]:
+    """The generator draws bills at random. A real rent is paid once a month."""
+    seen: set[str] = set()
+    kept = []
+    for line in generated:
+        if line.text == "monthly bill":
+            if line.payer in seen:
+                continue
+            seen.add(line.payer)
+        kept.append(line)
+    return kept
+
+
+def _left_open() -> list[StatementLine]:
+    """The last days of November: lines without an answer, each for another reason."""
+    lines = (
+        (28, "640.00", "BRIGHTWATER MARINA", "season 2027, first part"),
+        (29, "-212.40", "CORNER STATIONERY", "card payment"),
+        (29, "1310.00", "ORIEL LIGHTING", "INV-209417"),
+        (30, "75.00", "T ASHGROVE", "thank you"),
+        (30, "2300.00", "TAMAR GLASS", "INV-204320"),
+    )
+    return [StatementLine(date(2026, 11, d), eur(a), who, text) for d, a, who, text in lines]
 
 
 def _december() -> tuple[list[NewInvoice], list[StatementLine]]:
