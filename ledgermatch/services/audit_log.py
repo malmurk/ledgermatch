@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from sqlalchemy import Connection, Row, desc, insert, select, update
 
 from ledgermatch.domain.audit import AuditRecord, Facts, compute_hash, find_first_break
+from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.tables import audit_head, audit_records
 
 
@@ -60,17 +61,19 @@ def _to_record(row: Row[tuple[object, ...]]) -> AuditRecord:
     return AuditRecord(**row._mapping)
 
 
-def verify(conn: Connection) -> str | None:
+def verify(conn: Connection, actor: Actor) -> str | None:
     """Check the whole chain. Returns None if it is intact, or the first problem found."""
+    actor.must_be_allowed_to(Permission.READ)
     rows = conn.execute(select(audit_records).order_by(audit_records.c.seq))
     head = conn.execute(select(audit_head)).one()
     return find_first_break((_to_record(r) for r in rows), head.last_seq, head.last_hash)
 
 
 def read(
-    conn: Connection, *, subject: str | None = None, limit: int = 100, offset: int = 0
+    conn: Connection, actor: Actor, *, subject: str | None = None, limit: int = 100, offset: int = 0
 ) -> list[AuditRecord]:
     """The newest records first, for one subject (such as "match 7") or for everything."""
+    actor.must_be_allowed_to(Permission.READ)
     query = select(audit_records).order_by(desc(audit_records.c.seq)).limit(limit).offset(offset)
     if subject is not None:
         query = query.where(audit_records.c.subject == subject)

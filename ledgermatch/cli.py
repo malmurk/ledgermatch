@@ -14,14 +14,12 @@ from sqlalchemy import Connection
 
 from ledgermatch.database import Database
 from ledgermatch.domain.errors import ImportRefused, LedgermatchError
-from ledgermatch.domain.money import Money
 from ledgermatch.domain.month_end import Month
-from ledgermatch.domain.roles import Role
+from ledgermatch.domain.roles import Actor, Role
 from ledgermatch.importers.camt053 import read_camt053
 from ledgermatch.importers.csv_statement import ColumnProfile, read_csv_statement
 from ledgermatch.importers.invoices import read_invoices
 from ledgermatch.services import audit_log, imports, ledger, matching, month_end, review, users
-from ledgermatch.services.users import Actor
 from ledgermatch.settings import Settings, load_settings
 
 type Command = Callable[[Connection, Actor, argparse.Namespace, Settings], None]
@@ -43,12 +41,16 @@ def add_user(conn: Connection, actor: Actor, args: argparse.Namespace, settings:
     print(f"Added {args.name} as {args.role}")
 
 
-def add_account(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+def add_account(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
     imports.add_bank_account(conn, actor, args.name, args.number, args.currency)
     print(f"Added bank account {args.name}")
 
 
-def save_profile(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+def save_profile(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
     raw = json.loads(_read_file(args.file, settings))
     try:
         profile = ColumnProfile(**raw)
@@ -58,7 +60,9 @@ def save_profile(conn: Connection, actor: Actor, args: argparse.Namespace, setti
     print(f"Saved column profile {args.name}")
 
 
-def import_statement(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+def import_statement(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
     data = _read_file(args.file, settings)
     if args.file.suffix.lower() == ".xml":
         statements = read_camt053(data, max_rows=settings.max_rows)
@@ -79,8 +83,12 @@ def import_statement(conn: Connection, actor: Actor, args: argparse.Namespace, s
         print(f"Checked: opens at {statement.opening}, closes at {statement.closing}")
 
 
-def import_invoices(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
-    rows = read_invoices(_read_file(args.file, settings), args.file.name, max_rows=settings.max_rows)
+def import_invoices(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
+    rows = read_invoices(
+        _read_file(args.file, settings), args.file.name, max_rows=settings.max_rows
+    )
     done = imports.import_invoices(conn, actor, rows, args.file.name)
     print(f"{done.new} new invoices, {done.already_there} were there already")
 
@@ -103,14 +111,18 @@ def queue(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Se
             print(f"    - {note}")
 
 
-def exceptions(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+def exceptions(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
     for item in review.list_exceptions(conn, actor, args.account, limit=args.limit):
         line = item.line
         print(f"line {line.id}: {line.booked_on} {line.amount} {line.payer} {line.text}".rstrip())
         print(f"    {item.reason} {item.next_step}")
 
 
-def put_forward(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+def put_forward(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
     review.put_forward(conn, actor, args.match)
     print(f"Match {args.match} waits for an approver")
 
@@ -134,7 +146,7 @@ def check(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Se
     result = ledger.check_ledger(conn, actor)
     for debits, credits in result.totals.values():
         print(f"Debits {debits}, credits {credits}")
-    broken = audit_log.verify(conn)
+    broken = audit_log.verify(conn, actor)
     problems = result.problems + ([f"Audit trail: {broken}"] if broken else [])
     if problems:
         raise LedgermatchError("; ".join(problems))
@@ -172,7 +184,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--as", dest="user", default=os.environ.get("LEDGERMATCH_USER", ""))
     commands = parser.add_subparsers(dest="command", required=True)
 
-    def command(run: Command, name: str, help_text: str, *arguments: str) -> argparse.ArgumentParser:
+    def command(
+        run: Command, name: str, help_text: str, *arguments: str
+    ) -> argparse.ArgumentParser:
         sub = commands.add_parser(name, help=help_text)
         for argument in arguments:
             sub.add_argument(argument)
@@ -246,10 +260,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     finally:
         database.engine.dispose()
-
-
-def unused_money_guard(value: Money) -> Money:
-    return value
 
 
 if __name__ == "__main__":

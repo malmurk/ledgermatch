@@ -14,7 +14,7 @@ from ledgermatch.domain.errors import AlreadyDecided, InvalidRequest, NotFound, 
 from ledgermatch.domain.journal import entry_for_match
 from ledgermatch.domain.money import Money, total
 from ledgermatch.domain.records import Account, Allocation, BankLine, Confidence, Proposal
-from ledgermatch.domain.roles import Permission, check_four_eyes
+from ledgermatch.domain.roles import Actor, Permission, check_four_eyes
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.ledger import locked_through, reverse_match_entry
@@ -32,11 +32,11 @@ from ledgermatch.services.matching import (
     to_allocation,
     to_bank_line,
 )
-from ledgermatch.services.users import Actor
 from ledgermatch.tables import (
     bank_accounts,
     bank_lines,
     invoices,
+    journal_entries,
     match_lines,
     match_parts,
     matches,
@@ -385,8 +385,6 @@ def undo(
 
 
 def _posting_day(conn: Connection, match_id: int) -> date:
-    from ledgermatch.tables import journal_entries
-
     day: date = conn.execute(
         select(journal_entries.c.posted_on).where(
             journal_entries.c.match_id == match_id, journal_entries.c.reverses_id.is_(None)

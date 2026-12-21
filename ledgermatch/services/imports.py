@@ -16,14 +16,13 @@ from ledgermatch.domain.journal import (
 )
 from ledgermatch.domain.money import Money
 from ledgermatch.domain.records import Account
-from ledgermatch.domain.roles import Permission
+from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.domain.statement import Statement, check_adds_up, fingerprints
 from ledgermatch.importers.csv_statement import ColumnProfile
 from ledgermatch.importers.invoices import NewInvoice
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.ledger import NewEntry, add_entries, balance_minor
-from ledgermatch.services.users import Actor
 from ledgermatch.tables import bank_accounts, bank_lines, column_profiles, invoices, statements
 
 

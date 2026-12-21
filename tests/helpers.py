@@ -90,7 +90,9 @@ class Office:
 
     def posted_ids(self) -> list[int]:
         with self.db.reading() as conn:
-            rows = conn.exec_driver_sql("SELECT id FROM matches WHERE status = 'posted' ORDER BY id")
+            rows = conn.exec_driver_sql(
+                "SELECT id FROM matches WHERE status = 'posted' ORDER BY id"
+            )
             return [row[0] for row in rows]
 
     def open_minor(self, number: str) -> int:

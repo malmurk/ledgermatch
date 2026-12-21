@@ -16,7 +16,7 @@ from ledgermatch.database import Database
 from ledgermatch.domain.book import Book
 from ledgermatch.domain.matcher import Outcome, match_lines
 from ledgermatch.domain.money import Money, total
-from ledgermatch.domain.records import BankLine, Invoice, MatchSettings, Proposal
+from ledgermatch.domain.records import Account, BankLine, Invoice, MatchSettings, Proposal
 from ledgermatch.domain.statement import Statement, StatementLine
 from ledgermatch.importers.invoices import NewInvoice
 from ledgermatch.services import imports, ledger, matching, users
@@ -65,7 +65,9 @@ def add_to_score(
     numbers = {i.id: i.number for i in invoices}
 
     def settled(proposal: Proposal) -> frozenset[str]:
-        return frozenset(numbers[a.invoice_id] for a in proposal.allocations if a.invoice_id)
+        # A second payment kept as credit pays no invoice, although it names one.
+        paid = [a for a in proposal.allocations if a.account is not Account.CUSTOMER_CREDIT]
+        return frozenset(numbers[a.invoice_id] for a in paid if a.invoice_id is not None)
 
     results: dict[int, str] = dict.fromkeys(outcome.exceptions, "none")
     for proposal in outcome.automatic:

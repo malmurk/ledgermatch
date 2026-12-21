@@ -12,9 +12,8 @@ from ledgermatch.domain.errors import PeriodLocked
 from ledgermatch.domain.journal import Entry, Posting, reversal_of
 from ledgermatch.domain.money import Money
 from ledgermatch.domain.records import Account
-from ledgermatch.domain.roles import Permission
+from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.services.audit_log import now
-from ledgermatch.services.users import Actor
 from ledgermatch.tables import (
     bank_accounts,
     bank_lines,

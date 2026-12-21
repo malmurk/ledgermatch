@@ -1,0 +1,16 @@
+# Copy to ledgermatch.toml and change what you need. These are the defaults.
+approval_limit = "1000"
+
+[matching]
+tolerance = "0.50"
+tolerance_share = "0.01"
+repeat_days = 10
+max_candidates = 25
+max_invoices = 8
+max_steps = 20000
+
+# What a payment company keeps per sale. The name must stand in the payer field.
+[[matching.fee_schedules]]
+company = "Paylane"
+percent = "2.9"
+fixed = "0.30"

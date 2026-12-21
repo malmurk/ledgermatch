@@ -1,0 +1,5 @@
+number,customer,issued_on,amount,currency,payout_batch
+INV-20519,Fern Books Ltd,2026-10-05,100.00,EUR,
+INV-20777,Moss Tiles,2026-10-12,150.00,EUR,
+INV-20778,Lark Films,2026-10-20,75.00,EUR,
+INV-20779,Lark Films,2026-11-20,310.00,EUR,

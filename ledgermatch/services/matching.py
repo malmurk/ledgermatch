@@ -24,12 +24,11 @@ from ledgermatch.domain.records import (
     Proposal,
     payments_from,
 )
-from ledgermatch.domain.roles import Permission
+from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.imports import find_bank_account
 from ledgermatch.services.ledger import NewEntry, add_entries, first_open_day
-from ledgermatch.services.users import Actor
 from ledgermatch.tables import bank_accounts, bank_lines, invoices, match_parts, matches
 from ledgermatch.tables import match_lines as lines_of_match
 

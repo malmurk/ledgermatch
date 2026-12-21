@@ -30,7 +30,10 @@ FERN = invoice(1, "INV-20519", "Fern Books Ltd", "100.00")
 
 
 def test_exact_reference() -> None:
-    assert automatic_rule(run([FERN], line(1, "100.00", "someone", "for inv 20519"))) == "exact_reference"
+    assert (
+        automatic_rule(run([FERN], line(1, "100.00", "someone", "for inv 20519")))
+        == "exact_reference"
+    )
 
 
 def test_exact_reference_from_another_customer_needs_a_person() -> None:
@@ -97,7 +100,10 @@ def test_one_payment_for_unlisted_invoices_is_only_proposed() -> None:
 
 
 def test_several_payments_for_one_invoice() -> None:
-    lines = [line(1, "30.00", "FERN BOOKS LTD", "INV-20519"), line(2, "70.00", "J FERN", "INV-20519")]
+    lines = [
+        line(1, "30.00", "FERN BOOKS LTD", "INV-20519"),
+        line(2, "70.00", "J FERN", "INV-20519"),
+    ]
     outcome = run([FERN], *lines)
     assert automatic_rule(outcome) == "many_payments"
     assert outcome.automatic[0].line_ids == (1, 2)
@@ -168,7 +174,9 @@ def test_money_back(text: str, rule: str, account: Account) -> None:
 def test_after_a_refusal_the_program_only_proposes() -> None:
     payment = line(1, "100.00", "FERN BOOKS LTD", "INV-20519")
     first = run([FERN], payment).automatic[0]
-    same_again = run([FERN], payment, refusals=Refusals(frozenset({first.signature()}), frozenset({1})))
+    same_again = run(
+        [FERN], payment, refusals=Refusals(frozenset({first.signature()}), frozenset({1}))
+    )
     assert not same_again.automatic
     other_answer = run([FERN], payment, refusals=Refusals(frozenset(), frozenset({1})))
     assert not other_answer.automatic and 1 in other_answer.review

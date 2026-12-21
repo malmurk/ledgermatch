@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 from ledgermatch.domain.errors import NotAllowed
@@ -43,6 +44,17 @@ def check_permission(role: Role, permission: Permission) -> None:
     """Refuse what the role does not include. Example: a viewer may not import files."""
     if permission not in _ALLOWED[role]:
         raise NotAllowed(f"A {role.value} may not {permission.value}")
+
+
+@dataclass(frozen=True, slots=True)
+class Actor:
+    """The person who calls an operation. Always load it with get_actor, never from input."""
+
+    name: str
+    role: Role
+
+    def must_be_allowed_to(self, permission: Permission) -> None:
+        check_permission(self.role, permission)
 
 
 def check_four_eyes(proposed_by: str, approver: str, amount: Money, limit: Money) -> None:

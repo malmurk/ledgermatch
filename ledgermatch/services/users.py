@@ -2,26 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from sqlalchemy import Connection, func, insert, select
 
 from ledgermatch.domain.errors import InvalidRequest, NotAllowed, NotFound
-from ledgermatch.domain.roles import Permission, Role, check_permission
+from ledgermatch.domain.roles import Actor, Permission, Role
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event
 from ledgermatch.tables import users
-
-
-@dataclass(frozen=True, slots=True)
-class Actor:
-    """The person who calls an operation. Always load it with get_actor, never from input."""
-
-    name: str
-    role: Role
-
-    def must_be_allowed_to(self, permission: Permission) -> None:
-        check_permission(self.role, permission)
 
 
 def get_actor(conn: Connection, name: str) -> Actor:
@@ -51,8 +38,8 @@ def add_user(conn: Connection, actor: Actor, name: str, role: Role) -> Actor:
 
 def _insert(conn: Connection, by: str, name: str, role: Role) -> Actor:
     name = name.strip()
-    if not 1 <= len(name) <= 100 or name.startswith("rule:"):
-        raise InvalidRequest("A user name has 1 to 100 characters and does not start with rule:")
+    if not 1 <= len(name) <= 100 or name.lower() == "rule":
+        raise InvalidRequest("A user name has 1 to 100 characters and is not the word rule")
     if conn.execute(select(users.c.id).where(users.c.name == name)).first():
         raise InvalidRequest(f"There is a user called {name!r} already")
     conn.execute(insert(users).values(name=name, role=role.value))

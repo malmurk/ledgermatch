@@ -10,12 +10,11 @@ from ledgermatch.domain.journal import EntryKind
 from ledgermatch.domain.money import Money
 from ledgermatch.domain.month_end import Month, MonthEndReport, ReportItem
 from ledgermatch.domain.records import Account
-from ledgermatch.domain.roles import Permission
+from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.imports import find_bank_account
 from ledgermatch.services.ledger import balance_minor, check_ledger, locked_through
-from ledgermatch.services.users import Actor
 from ledgermatch.tables import (
     bank_accounts,
     bank_lines,

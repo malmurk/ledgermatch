@@ -70,8 +70,8 @@ def test_subset_sum_finds_the_one_answer() -> None:
 
 
 def test_subset_sum_on_many_equal_amounts_stays_bounded() -> None:
-    # 25 invoices of 50.00 and a payment of 125.00: no answer, and about 40,000 ways to fail.
-    answers, complete, steps = search([5000] * 25, 12500, max_steps=5_000)
+    # 25 invoices of 50.00 and a payment of 399.99: no answer, and over 700,000 ways to fail.
+    answers, complete, steps = search([5000] * 25, 39_999, max_steps=5_000)
     assert answers == ()
     assert steps <= 5_000
     assert not complete
@@ -140,7 +140,10 @@ def statement(closing: str, *lines: StatementLine) -> Statement:
 
 
 def test_statement_must_add_up_to_the_cent() -> None:
-    lines = (StatementLine(nov(2), eur("250.00"), "", ""), StatementLine(nov(3), eur("-40.00"), "", ""))
+    lines = (
+        StatementLine(nov(2), eur("250.00"), "", ""),
+        StatementLine(nov(3), eur("-40.00"), "", ""),
+    )
     check_adds_up(statement("1210.00", *lines))
     with pytest.raises(StatementRefused, match=r"Difference: 0\.01 EUR"):
         check_adds_up(statement("1210.01", *lines))

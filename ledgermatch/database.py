@@ -39,8 +39,11 @@ class Database:
     @contextmanager
     def reading(self) -> Iterator[Connection]:
         """A transaction for looking things up. It sees one consistent state."""
+        options: dict[str, Any] = {"reading": True}
+        if not self.is_sqlite:
+            options["isolation_level"] = "REPEATABLE READ"  # SQLite works like this anyway
         with (
-            self.engine.connect().execution_options(reading=True) as connection,
+            self.engine.connect().execution_options(**options) as connection,
             connection.begin(),
         ):
             yield connection

@@ -1,0 +1,139 @@
+"""Shows that the tests notice when a protection is missing.
+
+For each protection: copy the project to a temporary folder, remove the protection there,
+run its test, and expect the test to fail. The project itself is never changed.
+
+    python scripts/prove_traps.py
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
+
+type Change = tuple[str, str, str]  # file, text to remove, text to put there
+
+BALANCE_CHECK = (
+    "domain/journal.py",
+    "        if not difference.is_zero():\n            raise UnbalancedEntry",
+    "        if False:\n            raise UnbalancedEntry",
+)
+SPLIT_TRANSACTION = (
+    "services/matching.py",
+    "        entry = entry_for_match(match.lines, match.allocations)\n",
+    '        conn.exec_driver_sql("COMMIT")\n        conn.exec_driver_sql("BEGIN IMMEDIATE")\n'
+    "        entry = entry_for_match(match.lines, match.allocations)\n",
+)
+
+# (what is protected, the test, the changes that remove the protection)
+CASES: list[tuple[str, str, list[Change]]] = [
+    ("TRAP money: no mixed currencies", "test_currencies_never_mix",
+     [("domain/money.py", "        if self.currency != other.currency:", "        if False:")]),
+    ("TRAP money: Decimal, never float", "test_money_refuses_floats",
+     [("domain/money.py", "        if not isinstance(self.amount, Decimal):", "        if False:")]),
+    ("TRAP subset-sum stays bounded", "test_subset_sum_on_many_equal_amounts_stays_bounded",
+     [("domain/subset_sum.py", "        if steps >= max_steps:", "        if False:")]),
+    ("TRAP two reviewers at once: write lock", "test_two_reviewers_accept_the_same_line_at_once",
+     [("database.py", '"BEGIN" if reading else "BEGIN IMMEDIATE"', '"BEGIN"')]),
+    ("TRAP two reviewers: old page, same proposal", "test_a_decision_on_an_old_page_is_refused",
+     [("services/matching.py", "matches.c.id == match_id, matches.c.status == old", "matches.c.id == match_id"),
+      ("services/matching.py", "bank_lines.c.id == line.id, bank_lines.c.match_id.is_(None)", "bank_lines.c.id == line.id"),
+      ("services/matching.py", "still_open >= 0, still_open <= invoices.c.total_minor", "still_open <= invoices.c.total_minor")]),
+    ("TRAP two reviewers: two answers, one line", "test_two_answers_for_one_line_cannot_both_be_posted",
+     [("services/matching.py", "bank_lines.c.id == line.id, bank_lines.c.match_id.is_(None)", "bank_lines.c.id == line.id")]),
+    ("TRAP crash leaves nothing half-posted", "test_a_crash_in_the_middle", [SPLIT_TRANSACTION]),
+    ("TRAP ledger always balances: entries", "TestAnySequenceOfOperations",
+     [BALANCE_CHECK, ("domain/journal.py", "for p in entry.postings)\n    return Entry(EntryKind.REVERSAL",
+                      "for p in entry.postings[:-1])\n    return Entry(EntryKind.REVERSAL")]),
+    ("TRAP ledger always balances: open amounts", "TestAnySequenceOfOperations",
+     [("services/review.py", "            _give_back(conn, part.invoice_id, part.amount.to_minor())", "            pass")]),
+    ("TRAP XML entity attack", "test_xml_entity_attack_is_refused",
+     [("importers/camt053.py", "from defusedxml import ElementTree\n", "from xml.etree import ElementTree\n"),
+      ("importers/camt053.py", "fromstring(data, forbid_dtd=True)", "fromstring(data)")]),
+    ("TRAP undo frees the bank line", "test_a_match_posts_balanced_entries_and_an_undo",
+     [("services/review.py", ".values(match_id=None)", ".values(match_id=match_id)")]),
+    ("TRAP undo frees the invoice", "test_a_match_posts_balanced_entries_and_an_undo",
+     [("services/review.py", "            _give_back(conn, part.invoice_id, part.amount.to_minor())", "            pass")]),
+    ("two identical payments on one day", "test_overlapping_statements_add_only_the_new_lines",
+     [("domain/statement.py", 'f"{content}#{seen[content]}"', "content")]),
+    ("the same file twice", "test_the_same_file_twice_adds_nothing",
+     [("services/imports.py", "strict=True) if m not in known]", "strict=True)]")]),
+    ("statement must add up", "test_a_statement_that_does_not_add_up",
+     [("services/imports.py", "    check_adds_up(statement)\n", ""),
+      ("services/imports.py", "    _check_closing(conn, account, statement)\n", "")]),
+    ("two equal answers are never picked", "test_two_answers_that_fit_equally_well",
+     [("domain/matcher.py", "len(options) == 1 and options[0]", "options[0]")]),
+    ("own proposal above the limit", "test_nobody_approves_their_own_proposal",
+     [("services/review.py", "    check_four_eyes(", "    (lambda *a: None)(")]),
+    ("role check", "test_every_operation_checks_the_role",
+     [("domain/roles.py", "    if permission not in _ALLOWED[role]:", "    if False:")]),
+    ("locked month", "test_a_locked_month_rejects_changes",
+     [("services/ledger.py", "locked is not None and item.posted_on <= locked", "False")]),
+    ("edited audit record", "test_tampering_with_the_audit_trail_is_noticed",
+     [("domain/audit.py", "        if record.hash != computed:", "        if False:")]),
+    ("append-only tables", "test_the_database_refuses_to_change_the_ledger",
+     [("migrations/versions/0001_first_tables.py", "        _forbid_changes(table)\n", "        pass\n")]),
+    ("formulas in exports", "test_exports_hold_the_numbers_and_no_formulas",
+     [("exports/xlsx.py", 'return "\'" + text if text.startswith(_FORMULA_STARTS) else text', "return text")]),
+]  # fmt: skip
+
+
+def run_test(folder: Path, test: str) -> tuple[int, str]:
+    """Run one test on the code in the folder. Returns 0 if it passed, 1 if it failed, and why."""
+    environment = {**os.environ, "PYTHONPATH": str(folder), "PYTHONDONTWRITEBYTECODE": "1"}
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-x",
+        "--tb=line",
+        "-p",
+        "no:cacheprovider",
+        "-k",
+        test,
+    ]
+    done = subprocess.run(command, cwd=folder, env=environment, capture_output=True, text=True)
+    lines = [x for x in done.stdout.splitlines() if x.strip()]
+    failures = [x.partition(" - ")[2] for x in lines if x.startswith("FAILED")]
+    return done.returncode, (failures or lines or [done.stderr[-200:]])[-1]
+
+
+def main() -> int:
+    all_noticed = True
+    print(f"{'protection':46}{'with it':10}{'without it':12}test")
+    for title, test, changes in CASES:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+            folder = Path(temporary)
+            skip = shutil.ignore_patterns("__pycache__")
+            for name in ("ledgermatch", "tests", "samples"):
+                shutil.copytree(ROOT / name, folder / name, ignore=skip)
+            for name in ("pyproject.toml", "ledgermatch.example.toml"):
+                shutil.copy(ROOT / name, folder / name)
+            with_it, summary = run_test(folder, test)
+            for file, old, new in changes:
+                path = folder / "ledgermatch" / file
+                code = path.read_text(encoding="utf-8")
+                if code.count(old) != 1:
+                    raise SystemExit(f"{title}: the text to change is not there once in {file}")
+                path.write_text(code.replace(old, new), encoding="utf-8")
+            without_it, broken_summary = run_test(folder, test)
+        noticed = with_it == 0 and without_it == 1
+        all_noticed &= noticed
+        words = {0: "passes", 1: "fails"}
+        print(
+            f"{title:46}{words.get(with_it, 'error'):10}{words.get(without_it, 'error'):12}{test}"
+        )
+        print(f"    {broken_summary[:150]}")
+        if not noticed:
+            print(f"    NOT PROVEN: {summary}")
+    return 0 if all_noticed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
