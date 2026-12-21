@@ -1,0 +1,109 @@
+"""Open invoices as CSV or XLSX, with fixed column names."""
+
+from __future__ import annotations
+
+import csv
+import io
+import zipfile
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+
+from openpyxl import load_workbook
+
+from ledgermatch.domain.errors import ImportRefused
+from ledgermatch.domain.money import Money
+from ledgermatch.domain.text import reference_key
+from ledgermatch.importers.csv_statement import decode
+
+REQUIRED = ("number", "customer", "issued_on", "amount", "currency")
+OPTIONAL = ("payout_batch",)
+_MAX_UNPACKED_BYTES = 200_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class NewInvoice:
+    number: str
+    customer: str
+    issued_on: date
+    amount: Money
+    payout_batch: str = ""
+
+
+def read_invoices(data: bytes, filename: str, *, max_rows: int) -> list[NewInvoice]:
+    """Read an invoice list. The columns are number, customer, issued_on, amount, currency
+    and, if wanted, payout_batch. Dates look like 2026-11-03 and amounts like 1234.50.
+    """
+    rows = _xlsx_rows(data) if filename.lower().endswith(".xlsx") else _csv_rows(data)
+    header = [str(cell or "").strip().lower() for cell in next(rows, ())]
+    missing = [name for name in REQUIRED if name not in header]
+    if missing:
+        raise ImportRefused(f"The file has no column called {', '.join(missing)}")
+    result: list[NewInvoice] = []
+    for number, row in enumerate(rows, start=2):
+        if not any(cell not in (None, "") for cell in row):
+            continue
+        if len(result) >= max_rows:
+            raise ImportRefused(f"The file has more than {max_rows:,} rows")
+        try:
+            result.append(_read_row(dict(zip(header, row, strict=False))))
+        except (ValueError, InvalidOperation) as error:
+            raise ImportRefused(f"Row {number}: {error or 'the amount is not a number'}") from None
+    return result
+
+
+def _csv_rows(data: bytes) -> Iterator[Sequence[object]]:
+    return iter(csv.reader(io.StringIO(decode(data, "utf-8-sig"))))
+
+
+def _xlsx_rows(data: bytes) -> Iterator[Sequence[object]]:
+    """Rows of the first sheet. The size is checked first, because a small zip can unpack huge."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if sum(item.file_size for item in archive.infolist()) > _MAX_UNPACKED_BYTES:
+                raise ImportRefused("The workbook is too large when unpacked")
+        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except (zipfile.BadZipFile, KeyError, ValueError):
+        raise ImportRefused("The file is not a readable XLSX workbook") from None
+    rows: Iterable[Sequence[object]] = workbook.worksheets[0].iter_rows(values_only=True)
+    return iter(rows)
+
+
+def _read_row(row: dict[str, object]) -> NewInvoice:
+    def text(name: str) -> str:
+        value = row.get(name)
+        return "" if value is None else str(value).strip()
+
+    if not reference_key(text("number")) or not text("customer"):
+        raise ValueError("the number or the customer is empty")
+    if len(text("number")) > 64 or len(text("customer")) > 255 or len(text("payout_batch")) > 64:
+        raise ValueError("the number, customer or payout batch is too long")
+    amount = Money(_exact(row.get("amount")), text("currency").upper())
+    if amount.amount <= 0:
+        raise ValueError("the amount must be more than zero")
+    return NewInvoice(
+        number=text("number"),
+        customer=text("customer"),
+        issued_on=_day(row.get("issued_on")),
+        amount=amount,
+        payout_batch=text("payout_batch"),
+    )
+
+
+def _exact(value: object) -> Decimal:
+    """An amount without rounding errors.
+
+    Example: Excel stores 0.1 + 0.2 as 0.30000000000000004; six decimals give back 0.3.
+    """
+    if isinstance(value, float):
+        return Decimal(f"{value:.6f}")
+    return Decimal(str(value).strip())
+
+
+def _day(value: object) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value).strip())
