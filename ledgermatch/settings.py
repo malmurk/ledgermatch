@@ -36,7 +36,7 @@ def load_settings(path: Path) -> Settings:
 
 def _typed(kind: type[Any], values: dict[str, Any]) -> dict[str, Any]:
     """Check the names, and give every value the type of its default."""
-    defaults = {f.name: f.default for f in fields(kind)}
+    defaults: dict[str, Any] = {f.name: f.default for f in fields(kind)}
     unknown = set(values) - set(defaults)
     if unknown:
         raise InvalidRequest(f"Unknown settings: {', '.join(sorted(unknown))}")

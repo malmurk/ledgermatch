@@ -92,7 +92,9 @@ class Proposal:
 
     def signature(self) -> str:
         """The same lines split the same way have the same signature, whatever rule found them."""
-        parts = sorted(f"{a.account}:{a.invoice_id}:{a.amount.to_minor()}" for a in self.allocations)
+        parts = sorted(
+            f"{a.account}:{a.invoice_id}:{a.amount.to_minor()}" for a in self.allocations
+        )
         return ",".join(str(i) for i in sorted(self.line_ids)) + "|" + ";".join(parts)
 
     def allocated(self) -> Money:

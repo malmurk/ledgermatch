@@ -1,0 +1,256 @@
+"""The command line: the same operations as the web pages, for scripts and for month-end jobs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Callable, Sequence
+from decimal import Decimal
+from pathlib import Path
+
+from sqlalchemy import Connection
+
+from ledgermatch.database import Database
+from ledgermatch.domain.errors import ImportRefused, LedgermatchError
+from ledgermatch.domain.money import Money
+from ledgermatch.domain.month_end import Month
+from ledgermatch.domain.roles import Role
+from ledgermatch.importers.camt053 import read_camt053
+from ledgermatch.importers.csv_statement import ColumnProfile, read_csv_statement
+from ledgermatch.importers.invoices import read_invoices
+from ledgermatch.services import audit_log, imports, ledger, matching, month_end, review, users
+from ledgermatch.services.users import Actor
+from ledgermatch.settings import Settings, load_settings
+
+type Command = Callable[[Connection, Actor, argparse.Namespace, Settings], None]
+
+
+def _read_file(path: Path, settings: Settings) -> bytes:
+    if not path.is_file():
+        raise ImportRefused(f"There is no file {path}")
+    if path.stat().st_size > settings.max_file_bytes:
+        raise ImportRefused(f"{path.name} is larger than {settings.max_file_bytes:,} bytes")
+    return path.read_bytes()
+
+
+# One function per command
+
+
+def add_user(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    users.add_user(conn, actor, args.name, Role(args.role))
+    print(f"Added {args.name} as {args.role}")
+
+
+def add_account(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    imports.add_bank_account(conn, actor, args.name, args.number, args.currency)
+    print(f"Added bank account {args.name}")
+
+
+def save_profile(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    raw = json.loads(_read_file(args.file, settings))
+    try:
+        profile = ColumnProfile(**raw)
+    except TypeError as error:
+        raise ImportRefused(f"The profile is not complete: {error}") from None
+    imports.save_profile(conn, actor, args.name, profile)
+    print(f"Saved column profile {args.name}")
+
+
+def import_statement(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    data = _read_file(args.file, settings)
+    if args.file.suffix.lower() == ".xml":
+        statements = read_camt053(data, max_rows=settings.max_rows)
+    else:
+        if not args.profile:
+            raise ImportRefused("A CSV statement needs --profile")
+        account = imports.find_bank_account(conn, args.account)
+        profile = imports.get_profile(conn, actor, args.profile)
+        statements = [
+            read_csv_statement(
+                data, profile, account.currency, max_rows=settings.max_rows,
+                opening=args.opening, closing=args.closing,
+            )
+        ]  # fmt: skip
+    for statement in statements:
+        done = imports.import_statement(conn, actor, args.account, statement, args.file.name)
+        print(f"{done.new} new lines, {done.already_there} were there already")
+        print(f"Checked: opens at {statement.opening}, closes at {statement.closing}")
+
+
+def import_invoices(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    rows = read_invoices(_read_file(args.file, settings), args.file.name, max_rows=settings.max_rows)
+    done = imports.import_invoices(conn, actor, rows, args.file.name)
+    print(f"{done.new} new invoices, {done.already_there} were there already")
+
+
+def match(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    done = matching.run_matching(conn, actor, args.account, settings.matching)
+    print(f"{done.automatic} lines matched automatically")
+    print(f"{done.review} lines wait for a person, see: queue")
+    print(f"{done.exceptions} lines have no answer, see: exceptions")
+
+
+def queue(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    for item in review.list_queue(conn, actor, args.account, limit=args.limit):
+        amounts = ", ".join(f"{x.booked_on} {x.amount} {x.payer}" for x in item.lines)
+        print(f"#{item.id} [{item.status}, {item.confidence}] {item.rule}: {amounts}")
+        for part in item.allocations:
+            number = item.invoice_numbers.get(part.invoice_id or 0, "")
+            print(f"    {part.amount} to {part.account.value} {number}".rstrip())
+        for note in item.evidence:
+            print(f"    - {note}")
+
+
+def exceptions(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    for item in review.list_exceptions(conn, actor, args.account, limit=args.limit):
+        line = item.line
+        print(f"line {line.id}: {line.booked_on} {line.amount} {line.payer} {line.text}".rstrip())
+        print(f"    {item.reason} {item.next_step}")
+
+
+def put_forward(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    review.put_forward(conn, actor, args.match)
+    print(f"Match {args.match} waits for an approver")
+
+
+def approve(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    review.approve(conn, actor, args.match, settings.approval_limit)
+    print(f"Match {args.match} is in the ledger")
+
+
+def reject(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    review.reject(conn, actor, args.match, args.reason)
+    print(f"Match {args.match} is rejected")
+
+
+def undo(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    review.undo(conn, actor, args.match, args.reason)
+    print(f"Match {args.match} is undone with a reversal")
+
+
+def check(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    result = ledger.check_ledger(conn, actor)
+    for debits, credits in result.totals.values():
+        print(f"Debits {debits}, credits {credits}")
+    broken = audit_log.verify(conn)
+    problems = result.problems + ([f"Audit trail: {broken}"] if broken else [])
+    if problems:
+        raise LedgermatchError("; ".join(problems))
+    print("The ledger balances and the audit trail is intact")
+
+
+def report(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    from ledgermatch.exports.pdf import report_to_pdf
+    from ledgermatch.exports.xlsx import report_to_xlsx
+
+    result = month_end.build_report(conn, actor, args.account, Month.parse(args.month))
+    for words, amount in result.rows():
+        print(f"{words:34}{amount!s:>20}")
+    print(f"{len(result.unmatched_items)} unmatched lines")
+    print("; ".join(result.problems()) or "The report balances")
+    if args.pdf:
+        args.pdf.write_bytes(report_to_pdf(result))
+    if args.xlsx:
+        args.xlsx.write_bytes(report_to_xlsx(result))
+
+
+def lock(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    month_end.lock_month(conn, actor, Month.parse(args.month))
+    print(f"{args.month} is locked")
+
+
+# The parser
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ledgermatch", description=__doc__)
+    default_url = os.environ.get("LEDGERMATCH_DATABASE_URL", "sqlite:///ledgermatch.db")
+    parser.add_argument("--database", default=default_url, help="SQLite or PostgreSQL URL")
+    parser.add_argument("--settings", type=Path, default=Path("ledgermatch.toml"))
+    parser.add_argument("--as", dest="user", default=os.environ.get("LEDGERMATCH_USER", ""))
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def command(run: Command, name: str, help_text: str, *arguments: str) -> argparse.ArgumentParser:
+        sub = commands.add_parser(name, help=help_text)
+        for argument in arguments:
+            sub.add_argument(argument)
+        sub.set_defaults(run=run)
+        return sub
+
+    init = commands.add_parser("init", help="create the tables and the first approver")
+    init.add_argument("approver")
+    bench = commands.add_parser("bench", help="run the benchmark")
+    bench.add_argument("--seed", type=int, default=7)
+    bench.add_argument("--size", type=int, default=10_000)
+
+    user = command(add_user, "add-user", "add a person", "name")
+    user.add_argument("role", choices=[role.value for role in Role])
+    command(add_account, "add-account", "add a bank account", "name", "number", "currency")
+    profile = command(save_profile, "save-profile", "store a CSV column profile", "name")
+    profile.add_argument("file", type=Path)
+    statement = command(import_statement, "import-statement", "import CSV or camt.053", "account")
+    statement.add_argument("file", type=Path)
+    statement.add_argument("--profile")
+    statement.add_argument("--opening", type=Decimal)
+    statement.add_argument("--closing", type=Decimal)
+    invoice = command(import_invoices, "import-invoices", "import CSV or XLSX")
+    invoice.add_argument("file", type=Path)
+    command(match, "match", "run the rules over all waiting lines", "account")
+    for run, name, help_text in (
+        (queue, "queue", "proposals that wait for a person"),
+        (exceptions, "exceptions", "lines without an answer, with the reason"),
+    ):
+        command(run, name, help_text, "account").add_argument("--limit", type=int, default=50)
+    for run, name, help_text in (
+        (put_forward, "put-forward", "pass a suggestion on to an approver"),
+        (approve, "approve", "post a proposal to the ledger"),
+        (reject, "reject", "say no to a proposal"),
+        (undo, "undo", "cancel a posted match"),
+    ):
+        sub = command(run, name, help_text)
+        sub.add_argument("match", type=int)
+        if name in ("reject", "undo"):
+            sub.add_argument("reason")
+    command(check, "check", "prove the ledger and the audit trail")
+    month = command(report, "report", "the month-end report", "account", "month")
+    month.add_argument("--pdf", type=Path)
+    month.add_argument("--xlsx", type=Path)
+    command(lock, "lock", "close a month for good", "month")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Returns 0 if everything went well, 1 if the operation was refused."""
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    args = _build_parser().parse_args(argv)
+    if args.command == "bench":
+        from ledgermatch.bench.run import print_benchmark
+
+        return print_benchmark(args.seed, args.size)
+    database = Database(args.database)
+    try:
+        if args.command == "init":
+            database.upgrade()
+            with database.writing() as conn:
+                users.add_first_approver(conn, args.approver)
+            print(f"Ready. {args.approver} is the first approver")
+            return 0
+        settings = load_settings(args.settings)
+        with database.writing() as conn:
+            args.run(conn, users.get_actor(conn, args.user), args, settings)
+        return 0
+    except LedgermatchError as error:
+        print(f"Refused: {error}", file=sys.stderr)
+        return 1
+    finally:
+        database.engine.dispose()
+
+
+def unused_money_guard(value: Money) -> Money:
+    return value
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

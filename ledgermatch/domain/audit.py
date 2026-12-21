@@ -47,9 +47,7 @@ def compute_hash(
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def find_first_break(
-    records: Iterable[AuditRecord], last_seq: int, last_hash: str
-) -> str | None:
+def find_first_break(records: Iterable[AuditRecord], last_seq: int, last_hash: str) -> str | None:
     """Walk the chain from the start and describe the first problem, or return None.
 
     `last_seq` and `last_hash` are stored apart from the records, so that cutting off the

@@ -38,7 +38,8 @@ class NewEntry:
 
 def locked_through(conn: Connection) -> date | None:
     """The last locked day, or None. Locking a month also locks everything before it."""
-    return conn.execute(select(func.max(period_locks.c.last_day))).scalar_one()
+    last: date | None = conn.execute(select(func.max(period_locks.c.last_day))).scalar_one()
+    return last
 
 
 def first_open_day(conn: Connection, wished: date) -> date:
@@ -101,9 +102,7 @@ def reverse_match_entry(conn: Connection, actor: str, match_id: int, posted_on: 
     original = Entry(
         header.kind,
         tuple(
-            Posting(
-                Account(r.account), Money.from_minor(r.amount_minor, r.currency), r.invoice_id
-            )
+            Posting(Account(r.account), Money.from_minor(r.amount_minor, r.currency), r.invoice_id)
             for r in rows
         ),
     )
@@ -157,7 +156,9 @@ def _compare_invoices(conn: Connection) -> list[str]:
         .join_from(invoices, owed, owed.c.invoice_id == invoices.c.id, isouter=True)
         .where(func.coalesce(owed.c.owed, 0) != invoices.c.open_minor)
     )
-    return [f"The open amount of {n} differs from the ledger" for n in conn.execute(wrong).scalars()]
+    return [
+        f"The open amount of {n} differs from the ledger" for n in conn.execute(wrong).scalars()
+    ]
 
 
 def _compare_bank_accounts(conn: Connection) -> list[str]:

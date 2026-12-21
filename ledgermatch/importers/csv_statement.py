@@ -115,7 +115,9 @@ def read_csv_statement(
     return Statement("", min(days), max(days), first, last, tuple(lines))
 
 
-def _read_line(row: Mapping[str, str | None], profile: ColumnProfile, currency: str) -> StatementLine:
+def _read_line(
+    row: Mapping[str, str | None], profile: ColumnProfile, currency: str
+) -> StatementLine:
     def cell(name: str) -> str:
         return (row.get(name) or "").strip() if name else ""
 

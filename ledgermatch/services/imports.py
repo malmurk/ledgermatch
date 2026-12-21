@@ -53,9 +53,11 @@ def add_bank_account(
     if conn.execute(taken).first():
         raise InvalidRequest("There is a bank account with this name or number already")
     values = {"name": name, "identifier": identifier, "currency": currency}
-    account_id = conn.execute(insert(bank_accounts).values(values).returning(bank_accounts.c.id))
+    account_id: int = conn.execute(
+        insert(bank_accounts).values(values).returning(bank_accounts.c.id)
+    ).scalar_one()
     audit_log.record(conn, actor.name, [Event("add bank account", f"account {name}", {}, values)])
-    return account_id.scalar_one()
+    return account_id
 
 
 def find_bank_account(conn: Connection, name: str) -> Row[tuple[object, ...]]:
@@ -97,7 +99,9 @@ def get_profile(conn: Connection, actor: Actor, name: str) -> ColumnProfile:
 
 def list_profiles(conn: Connection, actor: Actor) -> list[str]:
     actor.must_be_allowed_to(Permission.READ)
-    return list(conn.execute(select(column_profiles.c.name).order_by(column_profiles.c.name)).scalars())
+    return list(
+        conn.execute(select(column_profiles.c.name).order_by(column_profiles.c.name)).scalars()
+    )
 
 
 # Statements
@@ -198,7 +202,9 @@ def _check_belongs_to(statement: Statement, account: Row[tuple[object, ...]]) ->
         )
 
 
-def _check_opening(conn: Connection, account: Row[tuple[object, ...]], statement: Statement) -> bool:
+def _check_opening(
+    conn: Connection, account: Row[tuple[object, ...]], statement: Statement
+) -> bool:
     """The statement must open where the stored lines end. Returns True for the first one."""
     first_day = conn.execute(
         select(func.min(statements.c.first_day)).where(statements.c.bank_account_id == account.id)
@@ -229,7 +235,9 @@ def _check_opening(conn: Connection, account: Row[tuple[object, ...]], statement
     return False
 
 
-def _check_closing(conn: Connection, account: Row[tuple[object, ...]], statement: Statement) -> None:
+def _check_closing(
+    conn: Connection, account: Row[tuple[object, ...]], statement: Statement
+) -> None:
     """After the import the ledger must show the closing balance of the statement."""
     minor = balance_minor(conn, account.id, Account.BANK, statement.last_day)
     stored = Money.from_minor(minor, account.currency)
@@ -291,5 +299,7 @@ def import_invoices(
     ]
     add_entries(conn, actor.name, entries)
     facts = {"file": source, "new": result.new, "already_there": result.already_there}
-    audit_log.record(conn, actor.name, [Event("import invoices", f"file {source}"[:100], {}, facts)])
+    audit_log.record(
+        conn, actor.name, [Event("import invoices", f"file {source}"[:100], {}, facts)]
+    )
     return result

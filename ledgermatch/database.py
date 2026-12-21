@@ -39,7 +39,10 @@ class Database:
     @contextmanager
     def reading(self) -> Iterator[Connection]:
         """A transaction for looking things up. It sees one consistent state."""
-        with self.engine.connect().execution_options(reading=True) as connection, connection.begin():
+        with (
+            self.engine.connect().execution_options(reading=True) as connection,
+            connection.begin(),
+        ):
             yield connection
 
     @contextmanager

@@ -70,7 +70,9 @@ def exact_reference(line: BankLine, book: Book, settings: MatchSettings) -> list
             evidence.append("But the text names other open invoices too")
         confidence = _certain_if(not another and len(cited) == 1)
         answers.append(
-            Proposal("exact_reference", (line.id,), (_settle(invoice),), confidence, tuple(evidence))
+            Proposal(
+                "exact_reference", (line.id,), (_settle(invoice),), confidence, tuple(evidence)
+            )
         )
     return answers
 
@@ -157,7 +159,9 @@ def _typo_in(references: list[str], invoice: Invoice) -> tuple[str, Typo] | None
 # 4
 
 
-def one_payment_many_invoices(line: BankLine, book: Book, settings: MatchSettings) -> list[Proposal]:
+def one_payment_many_invoices(
+    line: BankLine, book: Book, settings: MatchSettings
+) -> list[Proposal]:
     """One payment is the exact sum of several open invoices.
 
     Example: 365.65 with "INV-20540, INV-20541, INV-20542", open 120.00, 35.60 and 210.05.
@@ -182,7 +186,10 @@ def one_payment_many_invoices(line: BankLine, book: Book, settings: MatchSetting
     answers = []
     for found in search.found:
         group = cited + found
-        notes = [_payer_note(line, same_name), f"{len(group)} open invoices add up to {line.amount}"]
+        notes = [
+            _payer_note(line, same_name),
+            f"{len(group)} open invoices add up to {line.amount}",
+        ]
         if not search.complete:
             notes.append("The search reached its limit, so other groups may fit too")
         confidence = Confidence.LIKELY if search.complete else Confidence.POSSIBLE
@@ -221,7 +228,9 @@ def _search_groups(
 # 5
 
 
-def many_payments_one_invoice(line: BankLine, book: Book, settings: MatchSettings) -> list[Proposal]:
+def many_payments_one_invoice(
+    line: BankLine, book: Book, settings: MatchSettings
+) -> list[Proposal]:
     """Several payments name the same invoice and together pay exactly what is open.
 
     Example: three payments of 500.00 with "INV-20560", which has 1,500.00 open.
@@ -326,9 +335,7 @@ def small_difference(line: BankLine, book: Book, settings: MatchSettings) -> lis
             f"{invoice.number} has {invoice.open} open, the difference is {difference}",
         )
         parts = (_settle(invoice), Allocation(Account.DIFFERENCES, difference))
-        answers.append(
-            Proposal("small_difference", (line.id,), parts, _certain_if(sure), evidence)
-        )
+        answers.append(Proposal("small_difference", (line.id,), parts, _certain_if(sure), evidence))
     return answers
 
 
