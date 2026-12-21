@@ -2,7 +2,7 @@
 
     python scripts/measure_pages.py > docs/PAGES.txt
 
-Each page is asked for 30 times, after one request that does not count. The time is that of the
+Each page is asked for 150 times, after one request that does not count. The time is that of the
 whole request on the server side: session check, queries, page. The target is 200 ms.
 """
 
@@ -32,7 +32,7 @@ from ledgermatch.web.app import create_app
 from ledgermatch.web.site import Site
 
 TARGET_MS = 200
-ROUNDS = 30
+ROUNDS = 150
 HOST = "http://testserver"
 PASSWORD = "only-for-this-run"
 

@@ -1,0 +1,745 @@
+Command: python scripts/measure_pages.py
+Date: 2026-12-22. Machine: Windows 11, Python 3.14.7, SQLite file on a local disk.
+10,000 bank lines, 10,000 invoices. 150 requests a page.
+
+page                                median   95 of 100     worst   queries
+review, middle of the queue          41 ms       48 ms     54 ms        44
+bank lines                           24 ms       30 ms     43 ms        16
+bank lines, last page                23 ms       30 ms    100 ms        16
+bank lines, to review                22 ms       32 ms     81 ms        16
+bank lines, unmatched                18 ms       27 ms     46 ms        16
+bank lines, search                   35 ms       42 ms     93 ms        16
+bank lines, one open                 26 ms       32 ms    105 ms        16
+match by hand                        42 ms       51 ms     52 ms        22
+invoices                             16 ms       21 ms     23 ms        10
+month-end                           126 ms      152 ms    261 ms        18
+history                              18 ms       24 ms    115 ms        10
+import                               14 ms       18 ms     20 ms        11
+
+Target: 95 of 100 requests under 200 ms. Met.
+
+QUERY PLANS. SEARCH uses an index, SCAN reads a whole table or index.
+
+review, middle of the queue: /review/5192
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lin...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lin...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_lines.id FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lines.ban...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_lines.id FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lines.ban...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lin...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lin...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lin...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INDEX ix_invoices_customer (customer=? AND open_minor>?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT max(period_locks.last_day) AS max_1 FROM period_locks
+      SEARCH period_locks
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+bank lines: /lines
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+bank lines, last page: /lines?page=200
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+bank lines, to review: /lines?show=review
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND bank_lines.id IN (SELECT match_lin...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+bank lines, unmatched: /lines?show=unmatched
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_lines.match_id IS NULL AND (bank_lines.id NOT IN (SELECT matc...
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      LIST SUBQUERY 2
+      CO-ROUTINE (subquery-1)
+      SCAN CONSTANT ROW
+      SCAN (subquery-1)
+      CREATE BLOOM FILTER
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      LIST SUBQUERY 2
+      CO-ROUTINE (subquery-1)
+      SCAN CONSTANT ROW
+      SCAN (subquery-1)
+      CREATE BLOOM FILTER
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      LIST SUBQUERY 2
+      CO-ROUTINE (subquery-1)
+      SCAN CONSTANT ROW
+      SCAN (subquery-1)
+      CREATE BLOOM FILTER
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+      LIST SUBQUERY 2
+      CO-ROUTINE (subquery-1)
+      SCAN CONSTANT ROW
+      SCAN (subquery-1)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+bank lines, search: /lines?q=INV-1
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND ((lower(bank_lines.payer) LIKE '%' || lower(?) || '%' ESCAPE '/') ...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+bank lines, one open: /lines?open=5192
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING COVERING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+match by hand: /lines/5192/match
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SCAN invoices
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND ((lower(bank_lines.payer) LIKE '%' || lower(?) || '%' ESCAPE '/') ...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT match_lines.bank_line_id, match_lines.match_id FROM match_lines JOIN matches ON matches.id = match_lines.match_id WHERE match_lines.bank_line_i...
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT matches.id, matches.bank_account_id, matches.rule, matches.confidence, matches.evidence, matches.signature, matches.status, matches.proposed_by...
+      SEARCH matches USING INTEGER PRIMARY KEY (rowid=?)
+      SEARCH bank_accounts USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_lines.id, bank_lines.bank_account_id, bank_lines.statement_id, bank_lines.fingerprint, bank_lines.booked_on, bank_lines.amount_minor, bank...
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      SEARCH bank_lines USING INTEGER PRIMARY KEY (rowid=?)
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT match_parts.id, match_parts.match_id, match_parts.account, match_parts.amount_minor, match_parts.invoice_id, invoices.number FROM match_parts L...
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH invoices USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+      USE TEMP B-TREE FOR ORDER BY
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+invoices: /invoices
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT count(*) AS count_1 FROM invoices
+      SCAN invoices USING COVERING INDEX ix_invoices_by_day
+  SELECT invoices.id, invoices.number, invoices.customer, invoices.issued_on, invoices.currency, invoices.total_minor, invoices.open_minor, invoices.pay...
+      SCAN invoices USING INDEX ix_invoices_by_day
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+month-end: /month?month=2026-11
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT postings.account, sum(postings.amount_minor) AS minor FROM postings JOIN journal_entries ON journal_entries.id = postings.entry_id WHERE journa...
+      SEARCH journal_entries USING COVERING INDEX ix_journal_entries_posted_on (bank_account_id=? AND posted_on>? AND posted_on<?)
+      SEARCH postings USING INDEX ix_postings_entry_id (entry_id=?)
+      USE TEMP B-TREE FOR GROUP BY
+  SELECT coalesce(sum(postings.amount_minor), ?) AS coalesce_1 FROM postings JOIN journal_entries ON journal_entries.id = postings.entry_id WHERE journa...
+      SEARCH journal_entries USING COVERING INDEX ix_journal_entries_posted_on (bank_account_id=? AND posted_on<?)
+      SEARCH postings USING INDEX ix_postings_entry_id (entry_id=?)
+  SELECT coalesce(sum(postings.amount_minor), ?) AS coalesce_1 FROM postings JOIN journal_entries ON journal_entries.id = postings.entry_id WHERE journa...
+      SEARCH journal_entries USING COVERING INDEX ix_journal_entries_posted_on (bank_account_id=? AND posted_on<?)
+      SEARCH postings USING INDEX ix_postings_entry_id (entry_id=?)
+  SELECT max(period_locks.last_day) AS max_1 FROM period_locks
+      SEARCH period_locks
+  SELECT statements.closing_minor FROM statements WHERE statements.bank_account_id = ? AND statements.last_day = ? ORDER BY statements.id DESC LIMIT ? O...
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+  SELECT bank_lines.booked_on, bank_lines.amount_minor, bank_lines.payer, bank_lines.text, bank_lines.reason AS note FROM bank_lines WHERE bank_lines.ba...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=? AND booked_on<?)
+      CORRELATED SCALAR SUBQUERY 2
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH journal_entries_1 USING INDEX ix_journal_entries_match_id (match_id=?)
+      CORRELATED SCALAR SUBQUERY 1
+      SEARCH journal_entries_2 USING INDEX sqlite_autoindex_journal_entries_1 (reverses_id=?)
+  SELECT bank_lines.id, bank_lines.booked_on, match_parts.amount_minor, bank_lines.payer, bank_lines.text, journal_entries.kind AS note FROM bank_lines ...
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+      SEARCH match_lines USING INDEX ix_match_lines_bank_line_id (bank_line_id=?)
+      SEARCH match_parts USING INDEX ix_match_parts_match_id (match_id=?)
+      SEARCH journal_entries USING INDEX ix_journal_entries_match_id (match_id=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+history: /history
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT audit_records.seq, audit_records.at, audit_records.actor, audit_records.action, audit_records.subject, audit_records."before", audit_records."a...
+      SCAN audit_records
+  SELECT audit_records.seq, audit_records.at, audit_records.actor, audit_records.action, audit_records.subject, audit_records."before", audit_records."a...
+      SCAN audit_records
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+
+import: /import
+  SELECT users.id, users.name, users.role, sessions.bank_account_id FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token_hash = ...
+      SEARCH sessions USING INDEX sqlite_autoindex_sessions_1 (token_hash=?)
+      SEARCH users USING INTEGER PRIMARY KEY (rowid=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts ORDER BY bank_accounts.name
+      SCAN bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2
+  SELECT column_profiles.name FROM column_profiles ORDER BY column_profiles.name
+      SCAN column_profiles USING COVERING INDEX sqlite_autoindex_column_profiles_1
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT statements.id, statements.bank_account_id, statements.source, statements.first_day, statements.last_day, statements.opening_minor, statements.c...
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ?
+      SEARCH bank_lines USING INDEX ix_bank_lines_by_day (bank_account_id=?)
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT count(*) AS count_1, coalesce(sum(bank_lines.amount_minor), ?) AS coalesce_1 FROM bank_lines WHERE bank_lines.bank_account_id = ? AND bank_line...
+      SEARCH bank_lines USING INDEX ix_bank_lines_waiting (bank_account_id=? AND match_id=?)
+      LIST SUBQUERY 1
+      SEARCH matches USING COVERING INDEX ix_matches_status (bank_account_id=? AND status=?)
+      SEARCH match_lines USING COVERING INDEX sqlite_autoindex_match_lines_1 (match_id=?)
+      CREATE BLOOM FILTER
+  SELECT bank_accounts.id, bank_accounts.name, bank_accounts.identifier, bank_accounts.currency FROM bank_accounts WHERE bank_accounts.name = ?
+      SEARCH bank_accounts USING INDEX sqlite_autoindex_bank_accounts_2 (name=?)
+  SELECT min(statements.first_day) AS min_1, max(statements.last_day) AS max_1 FROM statements WHERE statements.bank_account_id = ?
+      SEARCH statements USING INDEX ix_statements_bank_account_id (bank_account_id=?)

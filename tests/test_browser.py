@@ -100,3 +100,60 @@ def test_import_match_and_download(page_and_demo, tmp_path) -> None:  # type: ig
     with page.expect_download() as download:
         page.get_by_role("link", name="PDF").click()
     assert download.value.suggested_filename == "ledgermatch-2026-11.pdf"
+
+
+def test_two_people_change_undo_and_lock(page_and_demo) -> None:  # type: ignore[no-untyped-def]
+    page, demo, base = page_and_demo
+    expect = sync_api.expect
+    demo.start_over()
+    heading, done = page.locator("h1"), page.locator(".done")
+
+    def become(name: str) -> None:
+        page.context.clear_cookies()
+        page.goto(f"{base}/sign-in")
+        page.get_by_role("button", name=f"{name},").click()
+        expect(heading).to_contain_text("HARTWELL MILLWORK")
+
+    become("Vic")
+    assert page.get_by_role("button", name="Accept match").count() == 0
+    become("Pat")
+    line = page.url
+    page.get_by_role("button", name="Put forward").click()
+    expect(heading).to_contain_text("NORTHGATE")
+
+    become("Ana")
+    expect(page.locator(".needs")).to_contain_text("Put forward by Pat")
+    page.get_by_role("link", name="Change invoices").click()
+    amounts = page.locator("input[name=amount]")
+    total = page.locator("[data-sum]")
+    expect(total).to_have_text("The parts add up, to the cent.")
+    amounts.nth(0).fill("1860.01")
+    expect(total).to_contain_text("The parts make 4,872.41, the bank amount is 4,872.40.")
+    page.get_by_role("button", name="Put forward only").click()
+    expect(page.locator(".wrong")).to_contain_text("Not saved.")
+    page.locator("input[name=amount]").nth(0).fill("1860.00")
+    page.get_by_role("button", name="Put forward only").click()
+    expect(heading).to_contain_text("NORTHGATE")
+    page.goto(line)
+    expect(page.locator(".stay")).to_contain_text("You put this forward yourself.")
+
+    become("Bo")
+    page.get_by_role("button", name="Accept match").click()
+    expect(done).to_contain_text("Accepted.")
+    done.get_by_role("link").first.click()
+    page.locator("input[name=reason]").fill("wrong customer")
+    page.get_by_role("button", name="Undo").click()
+    expect(page.locator(".lead").first).to_contain_text("Undone")
+
+    page.locator("summary").first.click()
+    page.locator("#account").select_option("Shop account")
+    expect(page.locator(".who summary")).to_contain_text("Shop account")
+
+    page.goto(f"{base}/month?month=2026-11")
+    page.get_by_role("link", name="Lock this month").click()
+    expect(page.locator("main")).to_contain_text("There is no unlock.")
+    page.locator("input[name=confirm]").fill("2026-11")
+    page.get_by_role("button", name="for good").click()
+    expect(done).to_contain_text("November 2026 is locked")
+    page.goto(f"{base}/history?check=1")
+    expect(page.locator("main")).to_contain_text("All in order.")

@@ -100,7 +100,8 @@ def _unmatched_items(
         .where(entry.c.posted_on <= month.last_day)
         .where(~reversed_by_then)
     )
-    query = select(bank_lines, bank_lines.c.reason.label("note")).where(
+    wanted = (bank_lines.c.booked_on, bank_lines.c.amount_minor, bank_lines.c.payer)
+    query = select(*wanted, bank_lines.c.text, bank_lines.c.reason.label("note")).where(
         bank_lines.c.bank_account_id == account.id,
         bank_lines.c.booked_on <= month.last_day,
         ~matched_by_then,
