@@ -17,6 +17,7 @@ from sqlalchemy import select, update
 
 from ledgermatch.demo import PEOPLE, Demo
 from ledgermatch.domain.records import Account, Allocation, BankLine, Invoice
+from ledgermatch.domain.roles import Role
 from ledgermatch.services import imports, sign_in
 from ledgermatch.services.review import MatchView
 from ledgermatch.settings import Settings
@@ -218,7 +219,7 @@ def test_an_unknown_name_gets_the_same_answer(web: Web) -> None:
 
 def test_passwords_and_sessions_are_stored_as_hashes(web: Web) -> None:
     with web.office.db.writing() as conn:
-        sign_in.set_password(conn, web.office.ana, "Vic", PASSWORD)
+        sign_in.set_password(conn, web.office.vic, PASSWORD)
     vic = web.browser("Vic")
     token = vic.http.cookies["session"]
     with web.office.db.reading() as conn:
@@ -247,7 +248,9 @@ def test_sign_out_and_a_new_password_end_the_session(web: Web) -> None:
     ana.http.cookies.update(old)  # a copied cookie is worth nothing any more
     assert ana.get("/lines").status_code == 303
     ana = web.browser("Ana")
-    ana.post("/people/password", {"name": "Vic", "password": "a new password"})
+    ana.post("/people/password", {"old": PASSWORD, "password": "a new password"})
+    assert ana.get("/lines").status_code == 303
+    vic.post("/people/password", {"old": PASSWORD, "password": "a new password"})
     assert vic.get("/lines").status_code == 303
     assert vic.enter("Vic").status_code == 401
     assert vic.enter("Vic", "a new password").status_code == 303
@@ -359,7 +362,9 @@ def test_a_match_by_hand_that_does_not_add_up_keeps_what_was_typed(web: Web) -> 
     assert answer.status_code == 422 and "Not saved." in answer.text
     assert 'value="-29.00"' in answer.text and 'value="a fee"' in answer.text
     parts["amount"] = ["80.00", "-30.00"]
-    assert ana.post(f"/lines/{line}/match", {**parts, "then": "accept"}).status_code == 303
+    assert ana.post(f"/lines/{line}/match", parts).status_code == 303
+    mine = next(m.id for m in web.office.queue() if m.proposed_by == "Ana")
+    assert web.browser("Bo").post(f"/matches/{mine}/accept").status_code == 303
     assert web.office.open_minor("INV-1006") == 0 and web.office.problems() == []
 
 
@@ -435,7 +440,7 @@ def test_the_lock_says_what_it_does_and_needs_the_month_typed(web: Web) -> None:
         imports.add_bank_account(conn, web.office.ana, "Second", "DE00 77", "EUR")
     ana = web.browser("Ana")
     page = ana.get("/month/2026-11/lock").text
-    assert "There is no unlock." in page and "Main, Second" in page
+    assert "will be refused after that" in page and "Main, Second" in page
     assert "November 2026 and every month before it" in page
     for typed in ("", "yes", "2026-10"):
         assert ana.post("/month/2026-11/lock", {"confirm": typed}).status_code == 422
@@ -467,7 +472,8 @@ def test_the_first_steps_in_an_empty_program(web: Web, tmp_path: Path) -> None:
     database = Database(f"sqlite:///{tmp_path / 'new.db'}")
     database.upgrade()
     with database.writing() as conn:
-        people.add_first_approver(conn, "Ana")
+        kim = people.add_first_administrator(conn, "Kim")
+        people.add_user(conn, kim, "Ana", Role.APPROVER)
         conn.execute(update(users).values(password_hash=_STORED))
     ana = Browser(create_app(Site(database, Settings())), "Ana")
     try:

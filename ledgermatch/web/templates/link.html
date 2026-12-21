@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Link for {{ name }}{% endblock %}
+{% block body %}
+<main id="main" class="page">
+<h1>A link for {{ name }}</h1>
+<p class="lead">Give it to {{ name }} and to nobody else. It is shown only now, works once, and ends after {{ hours }} hours.</p>
+<p class="reason"><label for="link">Link</label> <input id="link" value="{{ address }}" readonly size="60"></p>
+<p>With it {{ name }} chooses a password that you do not learn. Until then nobody can sign in as {{ name }}. This is in the history.</p>
+<p><a class="btn" href="/people">Back to people</a></p>
+</main>
+{% endblock %}

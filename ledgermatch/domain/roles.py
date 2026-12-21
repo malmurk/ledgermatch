@@ -6,13 +6,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ledgermatch.domain.errors import NotAllowed
-from ledgermatch.domain.money import Money
 
 
 class Role(StrEnum):
     VIEWER = "viewer"
     PREPARER = "preparer"
     APPROVER = "approver"
+    ADMINISTRATOR = "administrator"
 
 
 class Permission(StrEnum):
@@ -22,7 +22,7 @@ class Permission(StrEnum):
     PROPOSE = "propose or reject a match"
     APPROVE = "approve a match"
     UNDO = "undo a match"
-    LOCK = "lock a month"
+    LOCK = "lock or reopen a month"
     MANAGE_USERS = "manage users"
 
 
@@ -35,15 +35,17 @@ _PREPARER = {
 _ALLOWED = {
     Role.VIEWER: {Permission.READ},
     Role.PREPARER: _PREPARER,
-    Role.APPROVER: _PREPARER
-    | {Permission.APPROVE, Permission.UNDO, Permission.LOCK, Permission.MANAGE_USERS},
+    Role.APPROVER: _PREPARER | {Permission.APPROVE, Permission.UNDO, Permission.LOCK},
+    # Who makes accounts must not decide about money: two accounts would be two pairs of eyes.
+    Role.ADMINISTRATOR: {Permission.READ, Permission.MANAGE_USERS},
 }
 
 
 def check_permission(role: Role, permission: Permission) -> None:
     """Refuse what the role does not include. Example: a viewer may not import files."""
     if permission not in _ALLOWED[role]:
-        raise NotAllowed(f"A {role.value} may not {permission.value}")
+        article = "An" if role.value[0] == "a" else "A"
+        raise NotAllowed(f"{article} {role.value} may not {permission.value}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,13 +59,10 @@ class Actor:
         check_permission(self.role, permission)
 
 
-def check_four_eyes(proposed_by: str, approver: str, amount: Money, limit: Money) -> None:
-    """Nobody approves their own proposal above the limit.
+def check_four_eyes(asked_by: str, decides: str, what: str) -> None:
+    """Nobody confirms what they asked for themselves, whatever the amount.
 
-    Example: with a limit of 1,000, Ana may approve her own proposal of 900, but her
-    proposal of 1,000.01 needs another approver. Money out counts by its size.
+    Example: Ana puts a match forward, so Bo may approve it and Ana may not.
     """
-    if proposed_by == approver and limit < abs(amount):
-        raise NotAllowed(
-            f"You proposed this match yourself. Above {limit} another approver must approve it"
-        )
+    if asked_by == decides:
+        raise NotAllowed(f"You {what} yourself. Another approver must confirm it")

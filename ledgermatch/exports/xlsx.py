@@ -9,6 +9,7 @@ from openpyxl.styles import Font
 from openpyxl.worksheet.worksheet import Worksheet
 
 from ledgermatch.domain.month_end import MonthEndReport, ReportItem
+from ledgermatch.domain.text import LONGEST_TEXT, clean_text
 
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
@@ -18,6 +19,7 @@ def safe_text(text: str) -> str:
 
     Example: a payer called "=HYPERLINK(...)" is written as "'=HYPERLINK(...)".
     """
+    text = clean_text(text, LONGEST_TEXT)
     return "'" + text if text.startswith(_FORMULA_STARTS) else text
 
 

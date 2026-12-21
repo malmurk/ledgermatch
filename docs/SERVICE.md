@@ -11,7 +11,7 @@ settings = load_settings(Path("ledgermatch.toml"))
 
 with database.writing() as conn:          # use database.reading() for lists and reports
     actor = users.get_actor(conn, name)   # name comes from the session, never from the form
-    review.approve(conn, actor, match_id, settings.approval_limit)
+    review.approve(conn, actor, match_id)
 ```
 
 - One request is one `with` block. If an operation raises, let the error leave the block, so that
@@ -23,7 +23,7 @@ with database.writing() as conn:          # use database.reading() for lists and
 
 | Error | Meaning | Suggested HTTP status |
 |---|---|---|
-| NotAllowed | the role does not permit it, or it is the person's own proposal above the limit | 403 |
+| NotAllowed | the role does not permit it, or it is the person's own proposal | 403 |
 | NotFound | no such match, line, invoice, account, profile or user | 404 |
 | AlreadyDecided | somebody was faster, or the match has another status now; reload the page | 409 |
 | PeriodLocked | the date is in a locked month | 409 |
@@ -36,16 +36,16 @@ Every operation with an actor can raise NotAllowed. The tables below list the ot
 
 ## Operations
 
-V is viewer, P is preparer, A is approver.
+V is viewer, P is preparer, A is approver, M is administrator. An administrator may read what V may read.
 
 ### People: `services/users.py`
 
 | Operation | Who | Errors |
 |---|---|---|
-| `add_first_approver(conn, name)` | nobody is signed in yet; works only while there are no users | NotAllowed, InvalidRequest |
+| `add_first_administrator(conn, name)` | nobody is signed in yet; works only while there is no administrator | NotAllowed, InvalidRequest |
 | `get_actor(conn, name)` | the program itself | NotFound |
-| `list_users(conn, actor)` | A | |
-| `add_user(conn, actor, name, role)` | A | InvalidRequest |
+| `list_users(conn, actor)` | M | |
+| `add_user(conn, actor, name, role)` | M | InvalidRequest |
 
 ### Files: `importers/`, then `services/imports.py`
 
@@ -68,10 +68,11 @@ Both imports return `ImportResult(new, already_there)`.
 
 | Operation | Who | Errors |
 |---|---|---|
-| `run_matching(conn, actor, account_name, settings.matching)` | P A | NotFound |
+| `run_matching(database, actor, account_name, settings.matching)` | P A | NotFound, AlreadyDecided |
 
 Returns `RunResult(automatic, review, exceptions)`, counted in bank lines. It can be repeated at
-any time. Suggestions that still hold keep their id.
+any time. Suggestions that still hold keep their id. It takes the database and not a connection, because
+the rules think between two transactions. AlreadyDecided comes only after five changes in a row.
 
 ### Review: `services/review.py`
 
@@ -83,7 +84,7 @@ any time. Suggestions that still hold keep their id.
 | `put_forward(conn, actor, match_id)` | P A | NotFound, AlreadyDecided |
 | `propose(conn, actor, line_ids, parts, note, replaces=)` | P A | NotFound, InvalidRequest, AlreadyDecided |
 | `reject(conn, actor, match_id, reason)` | P A | NotFound, AlreadyDecided |
-| `approve(conn, actor, match_id, limit, posted_on=)` | A | NotFound, AlreadyDecided, PeriodLocked, InvalidRequest |
+| `approve(conn, actor, match_id, posted_on=)` | A | NotFound, AlreadyDecided, PeriodLocked, InvalidRequest |
 | `undo(conn, actor, match_id, reason, posted_on=)` | A | NotFound, AlreadyDecided, PeriodLocked, InvalidRequest |
 
 - "Accept" on the page is `put_forward` for a preparer and `approve` for an approver.
@@ -92,10 +93,10 @@ any time. Suggestions that still hold keep their id.
 - `parts` are `PartRequest(account, amount, invoice_number)`. The accounts are `receivables`,
   `payment_fees`, `differences`, `customer_credit` and `refunds`. The amounts must add up to the
   bank lines: 97.00 received for an invoice of 100.00 is receivables 100.00, payment_fees -3.00.
-- Own proposals: `approve` refuses them above `limit`. The size is the larger of the bank lines and
-  the parts, added up without signs, so a small line cannot hide a large write-off. Putting a
-  rule's suggestion forward makes it your own proposal.
-- If the month of the bank line is locked, pass `posted_on` with a day in an open month.
+- Own proposals: `approve` refuses them, whatever the amount. Putting a rule's suggestion forward
+  makes it your own proposal.
+- If the month of the bank line is locked, pass `posted_on` with a day in an open month,
+  not in the future. If the month is open, the entry gets the day of the bank line.
 
 ### Ledger, month-end, audit
 
@@ -103,10 +104,16 @@ any time. Suggestions that still hold keep their id.
 |---|---|---|
 | `ledger.check_ledger(conn, actor)` | V P A | |
 | `month_end.build_report(conn, actor, account_name, Month.parse("2026-11"))` | V P A | NotFound, InvalidRequest |
+| `month_end.why_not_lock(conn, month)` | the pages; empty if the month can be locked | |
 | `month_end.lock_month(conn, actor, month)` | A | PeriodLocked, InvalidRequest |
+| `month_end.ask_to_reopen(conn, actor, month, reason)` | A | InvalidRequest |
+| `month_end.reopen_month(conn, actor, month)` | A, but not the one who asked | NotAllowed, InvalidRequest |
+| `month_end.earlier_closings(conn, actor, month)`, `closed_report(...)` | V P A | NotFound |
+| `proof.check_against_audit(conn, actor)` | V P A | |
 | `audit_log.read(conn, actor, subject=, limit=, offset=)` | V P A | |
 | `audit_log.verify(conn, actor)` | V P A | |
 
+`check_against_audit` compares the stored data with the audit trail and returns a list of problems.
 `check_ledger` returns the totals and a list of problems, empty if all is well. `verify` returns
 None or the first problem. Audit subjects look like `match 7`. `exports/pdf.py` and
 `exports/xlsx.py` turn a report into bytes.
@@ -118,7 +125,10 @@ None or the first problem. Audit subjects look like `match 7`. `exports/pdf.py` 
 | `sign_in(database, name, password, address)` | anybody; returns the secret for the cookie or None | TooManyAttempts |
 | `find_session(conn, token)` | the web layer, on every request; returns a `Session` or None | |
 | `sign_out(conn, token)` | the web layer | |
-| `set_password(conn, actor, name, password)` | own password, or A for everybody | NotAllowed, NotFound, InvalidRequest |
+| `set_password(conn, actor, password)` | own password only, from the command line | InvalidRequest |
+| `change_password(database, actor, old, new)` | own password only, from the page | NotAllowed, InvalidRequest, TooManyAttempts |
+| `reset_password(conn, actor, name)` | M; returns the secret for a link and ends the sessions | NotFound |
+| `owner_of_link(conn, link)`, `use_link(database, link, password)` | whoever has the link, once | NotFound, InvalidRequest |
 | `count_attempt(conn, key, most, minutes)` | the web layer, for uploads | TooManyAttempts |
 | `choose_account(conn, token, account_name)` | the web layer | NotFound |
 

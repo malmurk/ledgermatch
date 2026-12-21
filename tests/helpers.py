@@ -1,4 +1,4 @@
-"""A small office for the tests: four people, one bank account, short ways to add data."""
+"""A small office for the tests: five people, one bank account, short ways to add data."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from ledgermatch.services.matching import RunResult
 from ledgermatch.services.review import MatchView
 
 SETTINGS = MatchSettings(fee_schedules=(FeeSchedule("Paylane", Decimal("2.9"), Decimal("0.30")),))
-LIMIT = Decimal(1000)
 
 
 def eur(amount: str) -> Money:
@@ -45,15 +44,16 @@ def book(invoices: list[Invoice], lines: list[BankLine]) -> Book:
 
 
 class Office:
-    """Ana and Bo approve, Pat prepares, Vic only looks."""
+    """Kim manages people, Ana and Bo approve, Pat prepares, Vic only looks."""
 
     def __init__(self, database: Database) -> None:
         self.db = database
         with database.writing() as conn:
-            self.ana = users.add_first_approver(conn, "Ana")
-            self.bo = users.add_user(conn, self.ana, "Bo", Role.APPROVER)
-            self.pat = users.add_user(conn, self.ana, "Pat", Role.PREPARER)
-            self.vic = users.add_user(conn, self.ana, "Vic", Role.VIEWER)
+            self.kim = users.add_first_administrator(conn, "Kim")
+            self.ana = users.add_user(conn, self.kim, "Ana", Role.APPROVER)
+            self.bo = users.add_user(conn, self.kim, "Bo", Role.APPROVER)
+            self.pat = users.add_user(conn, self.kim, "Pat", Role.PREPARER)
+            self.vic = users.add_user(conn, self.kim, "Vic", Role.VIEWER)
             imports.add_bank_account(conn, self.ana, "Main", "DE00 1234", "EUR")
         self.balance = eur("1000.00")
         self.day = 1
@@ -81,8 +81,7 @@ class Office:
             return imports.import_statement(conn, self.pat, "Main", statement, "test")
 
     def match(self) -> RunResult:
-        with self.db.writing() as conn:
-            return matching.run_matching(conn, self.pat, "Main", SETTINGS)
+        return matching.run_matching(self.db, self.ana, "Main", SETTINGS)
 
     def queue(self) -> list[MatchView]:
         with self.db.reading() as conn:

@@ -17,7 +17,8 @@ python scripts/start.py
 ```
 
 It makes a virtual environment in `.venv`, installs the program there, and starts the demo on
-http://127.0.0.1:4320. Choose a person on the first page. Ana and Bo approve, Pat prepares, Vic reads.
+http://127.0.0.1:4320. Choose a person on the first page. Ana and Bo approve, Pat prepares, Vic reads,
+Kim manages the people.
 The demo starts over every 60 minutes, and Ctrl+C stops it. Its passwords are public on purpose.
 
 Things to try:
@@ -25,7 +26,7 @@ Things to try:
 1. Review: accept with A, change with C, reject with R, move with the arrow keys.
 2. Accept a line as Pat, then sign in as Ana: Pat's proposal waits for an approver.
 3. Import: download the December sample files there, import them, run the matching.
-4. Month-end: the report as PDF or XLSX, and the lock, which has no unlock.
+4. Month-end: the report as PDF or XLSX, the lock, and reopening it with two approvers.
 
 With Docker: `docker build -t ledgermatch .` and `docker run --rm -p 4320:4320 ledgermatch`.
 
@@ -47,10 +48,14 @@ has not run yet, because this repository has no remote.
 ## Your own data
 
 ```
-ledgermatch init Ana
-ledgermatch --as Ana set-password Ana
+ledgermatch init Kim
+ledgermatch --as Kim set-password
 ledgermatch serve
 ```
+
+Kim is the administrator: she adds the others on the page People and gives each a link to choose a
+password. She cannot match or approve. A database from an earlier version gets its administrator with the
+same `init`. Approvers can no longer add people there.
 
 The line about made-up data is only in the demo. The database is `ledgermatch.db` in the current
 folder. For PostgreSQL install `.[postgres]` and set
@@ -58,13 +63,17 @@ folder. For PostgreSQL install `.[postgres]` and set
 
 The server speaks plain HTTP. Outside of your own machine put it behind a proxy with HTTPS and start it
 with `--https`, which marks the cookie as secure. The proxy must pass the `Host` header on.
+Password tries are counted for each address. Behind a proxy that is the address of the proxy, until you
+name it with `--proxy 127.0.0.1`. The proxy must then overwrite `X-Forwarded-For`, not add to it.
 
 The same steps work without web pages:
 
 ```
-ledgermatch --as Ana add-account Main "DE00 1234 0000 5678" EUR
-ledgermatch --as Ana import-invoices samples/invoices.csv
-ledgermatch --as Ana import-statement Main samples/statement.xml
+ledgermatch --as Kim add-user Ana approver
+ledgermatch --as Kim add-user Pat preparer
+ledgermatch --as Pat add-account Main "DE00 1234 0000 5678" EUR
+ledgermatch --as Pat import-invoices samples/invoices.csv
+ledgermatch --as Pat import-statement Main samples/statement.xml
 ledgermatch --as Ana match Main
 ledgermatch --as Ana exceptions Main
 ledgermatch --as Ana report Main 2026-11 --pdf report.pdf --xlsx report.xlsx
@@ -85,7 +94,7 @@ cases separately. The full output with date and machine is in `docs/BENCHMARK.tx
 | Sent to a person | 1,423 | 22 |
 | Exceptions with a reason | 904 | 6 |
 
-The full run with import, matching and posting took 3.39 s (median of five, worst 3.62 s). The
+The full run with import, matching and posting took 6.63 s (median of five, worst 7.28 s). The
 target is 10 s.
 
 Both sets are generated or written for this project, none of it is real bank data. The held-out cases in
@@ -110,6 +119,9 @@ work one run in five missed it, with 236 ms. All pages and query plans: `docs/PA
 - Every page except the sign-in needs a session. Every form carries a secret and must come from this
   site. The services check the role again, so a hidden button is not the protection.
 - Five wrong passwords in 15 minutes for one name and address, then a wait.
+- Nobody approves their own proposal, and people are managed by an administrator who cannot approve.
+- "Check now" on the history page compares the data with the audit trail. What it cannot notice is in
+  `docs/HOW-IT-WORKS.md`.
 - The browser gets a strict content policy: no script and no style inside the page.
 - The demo takes files up to 2 MB and 2,000 rows, and the program opens no connections by itself.
 - `pip-audit` found no known holes on 2026-12-21.

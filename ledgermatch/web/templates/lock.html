@@ -5,15 +5,14 @@
 {% set words = "{:%B %Y}".format(month.last_day) %}
 <main id="main" class="page">
 <h1>Lock {{ words }}?</h1>
-{% if already %}<p class="lead">This month is locked already. Everything up to {{ locked_through|day }} is locked.</p><p><a class="btn" href="/month?month={{ month }}">Back to the report</a></p>
+{% if refusal %}<p class="lead">{{ refusal }}.</p><p><a class="btn" href="/month?month={{ month }}">Back to the report</a></p>
 {% elif not visitor.can_approve %}<p class="lead">Only an approver can lock a month.</p>
 {% else %}
-<div class="warn"><p><b>There is no unlock.</b></p><ul><li>It locks {% if reports|length == 1 %}your bank account{% else %}all your bank accounts{% endif %}: {% for r in reports %}{{ r.account_name }}{{ ", " if not loop.last }}{% endfor %}.</li><li>It locks {{ words }} and every month before it.</li><li>No statement, invoice, match or undo can be dated {{ month.last_day|day }} or earlier after that.</li></ul></div>
+<div class="warn"><p><b>{{ "{:,}".format(waiting) }} bank line{{ " is" if waiting == 1 else "s are" }} still open.</b> They can be matched later. Their entries are then dated after the lock.</p><ul><li>It locks {% if reports|length == 1 %}your bank account{% else %}all your bank accounts{% endif %}: {% for r in reports %}{{ r.account_name }}{{ ", " if not loop.last }}{% endfor %}. It locks {{ words }} and every month before it.</li><li>Bank files with days up to {{ month.last_day|day }} will be refused after that.</li>{% for name in missing %}<li><b>{{ name }} has no statement up to {{ month.last_day|day }}.</b> Import it first, or it will be refused.</li>{% endfor %}<li>To take the lock back, one approver asks with a reason and another one confirms. Only the latest locked month can be reopened.</li></ul></div>
 <table class="sheet inv"><thead><tr><th class="w">Bank account</th><th class="n">Closing balance</th><th class="n b">Still unmatched</th><th class="st">Check</th></tr></thead><tbody>
 {% for r in reports %}{% set bad = r.problems() %}<tr><td class="w"><b>{{ r.account_name }}</b></td><td class="n">{{ r.closing|money }}</td><td class="n b">{{ r.unmatched_after|money }} in {{ r.unmatched_items|length }} line{{ "s" if r.unmatched_items|length != 1 }}</td><td class="st{{ " bad" if bad }}">{{ bad|join(". ")|plain if bad else "Balances" }}{% if not bad and not r.stated_closing %}, but no statement ends on the last day{% endif %}</td></tr>{% endfor %}</tbody></table>
-<p>Unmatched lines can still be matched later. Their entries are then dated after the lock.</p>
 <form method="post" action="/month/{{ month }}/lock" class="stack">{{ token(visitor) }}<label><span>Type <b>{{ month }}</b> to confirm</span><input name="confirm" required autocomplete="off" pattern="{{ month }}" maxlength="7" placeholder="{{ month }}"></label>
-<div class="act"><button class="btn danger">Lock {{ words }} for good</button><a class="btn" href="/month?month={{ month }}">Leave it open</a></div></form>
+<div class="act"><button class="btn danger">Lock {{ words }}</button><a class="btn" href="/month?month={{ month }}">Leave it open</a></div></form>
 {% endif %}
 </main>
 {% endblock %}

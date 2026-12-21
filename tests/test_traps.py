@@ -9,7 +9,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from helpers import LIMIT, SETTINGS, Office
+from helpers import SETTINGS, Office
 from hypothesis import HealthCheck, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
@@ -49,7 +49,7 @@ def test_two_reviewers_accept_the_same_line_at_once(office: Office) -> None:
             start.wait()
             try:
                 with office.db.writing() as conn:
-                    review.approve(conn, actor, match_id, LIMIT)  # type: ignore[arg-type]
+                    review.approve(conn, actor, match_id)  # type: ignore[arg-type]
                 results.append("posted")
             except AlreadyDecided:
                 results.append("too late")
@@ -82,8 +82,10 @@ def power_cut(conn, ready):
     os._exit(9)  # no clean-up, no rollback, the process is simply gone
 
 matching._take_invoice_amounts = power_cut
-with Database(sys.argv[1]).writing() as conn:
-    matching.run_matching(conn, users.get_actor(conn, "Pat"), "Main", MatchSettings())
+database = Database(sys.argv[1])
+with database.reading() as conn:
+    ana = users.get_actor(conn, "Ana")
+matching.run_matching(database, ana, "Main", MatchSettings())
 """
 
 
@@ -187,7 +189,7 @@ class AnySequenceOfOperations(RuleBasedStateMachine):
     def decide(self, data: st.DataObject, say_yes: bool) -> None:
         item = data.draw(st.sampled_from([m.id for m in self.office.queue()]))
         if say_yes:
-            self.attempt(review.approve, self.office.ana, item, LIMIT)
+            self.attempt(review.approve, self.office.ana, item)
         else:
             self.attempt(review.reject, self.office.pat, item, "no")
 
@@ -231,5 +233,5 @@ def test_the_operations_above_really_reach_every_kind_of_match(office: Office) -
     )
     assert office.match() == matching.RunResult(automatic=1, review=1, exceptions=0)
     with office.db.writing() as conn:
-        review.approve(conn, office.ana, office.queue()[0].id, LIMIT)
+        review.approve(conn, office.ana, office.queue()[0].id)
     assert office.open_minor("INV-1001") == 3000 and SETTINGS and office.problems() == []

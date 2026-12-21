@@ -14,9 +14,11 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
-from ledgermatch.domain.errors import ImportRefused
+from ledgermatch.domain.errors import ImportRefused, InvalidRequest
 from ledgermatch.domain.money import Money, total
+from ledgermatch.domain.month_end import check_day
 from ledgermatch.domain.statement import Statement, StatementLine
+from ledgermatch.domain.text import LONGEST_NAME, LONGEST_TEXT, clean_text
 
 
 def read_camt053(data: bytes, *, max_rows: int) -> list[Statement]:
@@ -30,11 +32,12 @@ def read_camt053(data: bytes, *, max_rows: int) -> list[Statement]:
     statements = root.findall("{*}BkToCstmrStmt/{*}Stmt")
     if not statements:
         raise ImportRefused("The file holds no camt.053 statement")
-    if len(root.findall(".//{*}Ntry")) > max_rows:
-        raise ImportRefused(f"The file has more than {max_rows:,} entries")
+    for tag in ("Ntry", "TxDtls"):  # a batch is one entry with many payments
+        if len(root.findall(f".//{{*}}{tag}")) > max_rows:
+            raise ImportRefused(f"The file has more than {max_rows:,} entries")
     try:
         return [_read_statement(statement) for statement in statements]
-    except (ValueError, InvalidOperation) as error:
+    except (ValueError, InvalidOperation, InvalidRequest) as error:
         raise ImportRefused(f"The statement could not be read: {error}") from None
 
 
@@ -60,7 +63,7 @@ def _signed_amount(element: Element) -> Money:
 
 
 def _day(element: Element, tag: str) -> date:
-    return date.fromisoformat(_text(element, f"{tag}/Dt", f"{tag}/DtTm")[:10])
+    return check_day(date.fromisoformat(_text(element, f"{tag}/Dt", f"{tag}/DtTm")[:10]))
 
 
 def _balance(statement: Element, *codes: str) -> tuple[Money, date]:
@@ -82,7 +85,9 @@ def _read_statement(statement: Element) -> Statement:
             lines += _read_entry(entry)
     days = [line.booked_on for line in lines]
     from_day = _text(statement, "FrToDt/FrDtTm")[:10]
-    first_day = date.fromisoformat(from_day) if from_day else min(days, default=closing_day)
+    first_day = (
+        check_day(date.fromisoformat(from_day)) if from_day else min(days, default=closing_day)
+    )
     return Statement(
         account=_text(statement, "Acct/Id/IBAN", "Acct/Id/Othr/Id"),
         first_day=min([first_day, *days]),
@@ -97,8 +102,8 @@ def _read_entry(entry: Element) -> list[StatementLine]:
     """One line per entry, or one per payment if the bank booked a batch and lists its parts."""
     amount = _signed_amount(entry)
     booked_on = _day(entry, "BookgDt")
-    bank_id = _text(entry, "AcctSvcrRef")
-    fallback_text = _text(entry, "AddtlNtryInf")
+    bank_id = clean_text(_text(entry, "AcctSvcrRef"), LONGEST_NAME)
+    fallback_text = clean_text(_text(entry, "AddtlNtryInf"), LONGEST_TEXT)
     details = entry.findall("{*}NtryDtls/{*}TxDtls")
     parts = [_part_amount(detail, amount) for detail in details]
     known = [part for part in parts if part is not None]
@@ -128,7 +133,8 @@ def _part_amount(detail: Element, whole: Money) -> Money | None:
 def _payer(detail: Element, amount: Money) -> str:
     """The other side: the debtor if money came in, the creditor if it went out."""
     party = "Dbtr" if amount.amount >= 0 else "Cdtr"
-    return _text(detail, f"RltdPties/{party}/Nm", f"RltdPties/{party}/Pty/Nm")
+    name = _text(detail, f"RltdPties/{party}/Nm", f"RltdPties/{party}/Pty/Nm")
+    return clean_text(name, LONGEST_NAME)
 
 
 def _remittance(detail: Element) -> str:
@@ -138,4 +144,4 @@ def _remittance(detail: Element) -> str:
     end_to_end = _text(detail, "Refs/EndToEndId")
     if end_to_end == "NOTPROVIDED":
         end_to_end = ""
-    return " ".join(filter(None, [*free, structured, end_to_end]))
+    return clean_text(" ".join(filter(None, [*free, structured, end_to_end])), LONGEST_TEXT)

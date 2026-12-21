@@ -26,7 +26,7 @@
 {% endif %}
 {% if recent %}<h2>Last statements of {{ visitor.account }}</h2>
 <table class="sheet inv"><thead><tr><th class="w">File</th><th class="d">Days</th><th class="n">Opening</th><th class="n b">Closing</th><th class="st">Imported</th></tr></thead><tbody>
-{% for s in recent %}<tr><td class="w">{{ s.source }}</td><td class="d">{{ s.first_day|day }} to {{ s.last_day|day }}</td><td class="n">{{ "{:,.2f}".format(s.opening_minor / 100) }}</td><td class="n b">{{ "{:,.2f}".format(s.closing_minor / 100) }}</td><td class="st">{{ s.new_lines }} new lines, by {{ s.imported_by }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% for s in recent %}<tr><td class="w">{{ s.source }}</td><td class="d">{{ s.first_day|day }} to {{ s.last_day|day }}</td><td class="n">{{ s.opening_minor|minor(visitor.currency) }}</td><td class="n b">{{ s.closing_minor|minor(visitor.currency) }}</td><td class="st">{{ s.new_lines }} new lines, by {{ s.imported_by }}</td></tr>{% endfor %}</tbody></table>{% endif %}
 {% if visitor.can_prepare %}
 <details class="add"{% if not visitor.account %} open{% endif %}><summary>Add a bank account</summary>
 <form method="post" action="/import/account" class="stack">{{ token(visitor) }}<label>Name<input name="name" required maxlength="100"></label><label>IBAN or number<input name="number" required maxlength="64" autocomplete="off"></label><label>Currency<input name="currency" value="EUR" required maxlength="3" size="4"></label><button class="btn">Add the account</button></form></details>

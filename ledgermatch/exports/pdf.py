@@ -15,7 +15,9 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Flowable, LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 from ledgermatch.domain.month_end import MonthEndReport, ReportItem
+from ledgermatch.domain.text import clean_text
 
+_LONGEST_CELL = 500  # a row must fit on one page
 _FONTS = Path(__file__).parent / "fonts"
 _BODY = ParagraphStyle("body", fontName="Report", fontSize=8.5, leading=11)
 _NUMBER = ParagraphStyle("number", parent=_BODY, alignment=2)
@@ -54,7 +56,7 @@ def report_to_pdf(report: MonthEndReport) -> bytes:
 
 
 def _text(text: str) -> Paragraph:
-    return Paragraph(escape(text), _BODY)
+    return Paragraph(escape(clean_text(text, _LONGEST_CELL)), _BODY)
 
 
 def _number(text: str) -> Paragraph:

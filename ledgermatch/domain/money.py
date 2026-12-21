@@ -6,10 +6,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
-from ledgermatch.domain.errors import CurrencyMismatch
+from ledgermatch.domain.errors import CurrencyMismatch, InvalidRequest
 
 # Digits after the decimal point. Every currency not listed here has two.
 _DIGITS = {"JPY": 0, "KRW": 0, "ISK": 0, "VND": 0, "KWD": 3, "BHD": 3, "OMR": 3, "JOD": 3, "TND": 3}
+
+
+_MOST_DIGITS = 20  # nothing real comes near, and Decimal still counts exactly here
+# Ten billion in cents. Nine million such amounts still fit into the database's sums.
+_LARGEST_MINOR = 10**12
 
 
 def digits_of(currency: str) -> int:
@@ -29,6 +34,8 @@ class Money:
             raise TypeError(f"Money needs a Decimal, not {type(self.amount).__name__}")
         if not self.amount.is_finite():
             raise ValueError("Money must be a finite number")
+        if self.amount.adjusted() >= _MOST_DIGITS:
+            raise ValueError("the amount is too large")
         if len(self.currency) != 3 or not self.currency.isalpha() or not self.currency.isupper():
             raise ValueError(f"Not a currency code: {self.currency!r}")
         if self.amount != round(self.amount, digits_of(self.currency)):
@@ -91,3 +98,10 @@ def total(amounts: Iterable[Money], currency: str) -> Money:
     for amount in amounts:
         result = result + amount
     return result
+
+
+def check_size(*amounts: Money) -> None:
+    """Refuse an amount from outside that is absurdly large. Example: 90,000,000,000,000.00."""
+    for amount in amounts:
+        if abs(amount.to_minor()) > _LARGEST_MINOR:
+            raise InvalidRequest(f"The amount {amount} is too large for these books")

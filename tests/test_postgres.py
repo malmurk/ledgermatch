@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import test_attacks
 import test_cli
 import test_office
 import test_traps
@@ -91,3 +92,61 @@ def test_the_demo_data(pg: Office) -> None:
         "/history?check=1",
     ):
         assert ana.get(path).status_code == 200, path
+
+
+# The attacks of the security review that depend on the database
+
+
+@pytest.fixture
+def desk(pg: Office) -> test_web.Web:
+    office_web = test_web.web.__wrapped__(pg)  # type: ignore[attr-defined]
+    desk: test_web.Web = test_attacks.desk.__wrapped__(office_web)  # type: ignore[attr-defined]
+    return desk
+
+
+def test_reopening_a_month(desk: test_web.Web) -> None:
+    test_attacks.test_a_locked_month_is_reopened_by_two_approvers_only(desk)
+
+
+def test_password_links(desk: test_web.Web) -> None:
+    test_attacks.test_a_reset_gives_a_link_that_works_once(desk)
+
+
+def test_sign_in_while_the_rules_think(desk: test_web.Web, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_attacks.test_a_sign_in_works_while_the_rules_think(desk, monkeypatch)
+
+
+def test_decision_while_the_rules_think(
+    desk: test_web.Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_attacks.test_a_decision_during_the_thinking_is_kept(desk, monkeypatch)
+
+
+@pytest.mark.parametrize("runner", ["Pat", "Ana"])
+def test_invented_invoice(desk: test_web.Web, runner: str) -> None:
+    test_attacks.test_an_invoice_made_for_a_payment_goes_to_an_approver(desk, runner)
+
+
+def test_odd_texts(desk: test_web.Web) -> None:
+    test_attacks.test_huge_amounts_are_refused(desk)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE postings SET amount_minor = amount_minor + 0, currency = 'USD' WHERE id = 1",
+        "UPDATE journal_entries SET created_by = 'Bo' WHERE kind = 'match'",
+        "UPDATE bank_lines SET payer = 'SOMEBODY ELSE' WHERE match_id IS NOT NULL",
+        "UPDATE invoices SET customer = 'Somebody Else' WHERE number = 'INV-1001'",
+        "DELETE FROM period_locks",
+    ],
+)
+def test_edits_are_noticed(desk: test_web.Web, statement: str) -> None:
+    assert test_attacks.lock_november(desk).status_code == 303
+    ana = desk.browser("Ana")
+    assert "All in order" in ana.get("/history?check=1").text
+    with desk.office.db.engine.begin() as conn:
+        conn.exec_driver_sql("SET session_replication_role = replica")  # triggers off
+        conn.exec_driver_sql(statement)
+        conn.exec_driver_sql("SET session_replication_role = DEFAULT")
+    assert "Something is wrong" in ana.get("/history?check=1").text

@@ -4,32 +4,42 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from sqlalchemy import BigInteger, Connection, Row, Update, bindparam, func, insert, select, update
 
+from ledgermatch.database import Database
 from ledgermatch.domain.book import Book
 from ledgermatch.domain.errors import AlreadyDecided
 from ledgermatch.domain.journal import entry_for_match
-from ledgermatch.domain.matcher import Refusals, match_lines
+from ledgermatch.domain.matcher import Outcome, Refusals, match_lines
 from ledgermatch.domain.money import Money
 from ledgermatch.domain.records import (
     Account,
     Allocation,
     BankLine,
+    Confidence,
     Invoice,
     MatchSettings,
     Payment,
     Proposal,
     payments_from,
 )
-from ledgermatch.domain.roles import Actor, Permission
+from ledgermatch.domain.roles import Actor, Permission, Role
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.imports import find_bank_account
 from ledgermatch.services.ledger import NewEntry, add_entries, first_open_day, locked_through
-from ledgermatch.tables import bank_accounts, bank_lines, invoices, match_parts, matches
+from ledgermatch.tables import (
+    audit_records,
+    bank_accounts,
+    bank_lines,
+    invoices,
+    match_parts,
+    matches,
+    users,
+)
 from ledgermatch.tables import match_lines as lines_of_match
 
 # The life of a match
@@ -63,30 +73,120 @@ class ReadyMatch:
     posted_on: date
 
 
+_TRIES = 5
+
+
 def run_matching(
-    conn: Connection, actor: Actor, account_name: str, settings: MatchSettings
+    database: Database, actor: Actor, account_name: str, settings: MatchSettings
 ) -> RunResult:
     """Look at every waiting line of a bank account again. Safe to repeat at any time.
 
-    Everything happens in the caller's transaction: after a crash in the middle nothing of
-    the run is stored. Proposals that people already put forward are left alone.
+    The rules think between two transactions, so nobody waits for them. If anything changed in
+    the meantime their answer is thrown away and they start again. Storing the answer is one
+    transaction: after a crash in the middle nothing of the run is stored. Proposals that
+    people already put forward are left alone.
     """
     actor.must_be_allowed_to(Permission.RUN_MATCHING)
-    account = find_bank_account(conn, account_name)
-    lines = {line.id: line for line in _load_waiting_lines(conn, account)}
-    book = Book(
-        account.currency,
-        _load_invoices(conn, account.currency),
-        _load_payments(conn, account.currency),
-        lines.values(),
-    )
-    outcome = match_lines(book, settings, _load_refusals(conn, account.id))
+    for _ in range(_TRIES):
+        with database.reading() as conn:
+            seen = _newest_change(conn)
+            account = find_bank_account(conn, account_name)
+            lines = {line.id: line for line in _load_waiting_lines(conn, account)}
+            book = Book(
+                account.currency,
+                _load_invoices(conn, account.currency),
+                _load_payments(conn, account.currency),
+                lines.values(),
+            )
+            refusals = _load_refusals(conn, account.id)
+            origins = _load_origins(conn, actor)
+        outcome = match_lines(book, settings, refusals)
+        automatic, held = _hold_back(outcome.automatic, origins)
+        with database.writing() as conn:
+            if _newest_change(conn) == seen:
+                return _store_outcome(conn, actor, account, lines, outcome, automatic, held)
+    raise AlreadyDecided("The books changed again and again meanwhile. Run the matching once more")
 
-    _replace_suggestions(conn, account.id, outcome.review.values())
-    match_ids = store_proposals(conn, account.id, outcome.automatic, SUGGESTED, BY_RULE)
+
+def _newest_change(conn: Connection) -> int | None:
+    """The number of the last audit record. Every change writes one. Signing in changes nothing."""
+    newest = select(audit_records.c.seq).where(audit_records.c.action != "sign in")
+    found: int | None = conn.execute(
+        newest.order_by(audit_records.c.seq.desc()).limit(1)
+    ).scalar_one_or_none()
+    return found
+
+
+# Who may let an invoice take money. An invented invoice looks like a real one to the rules, so
+# a preparer who imports one must not be able to post money with it alone.
+
+
+@dataclass(frozen=True, slots=True)
+class _Origins:
+    runner: Actor
+    approvers: frozenset[str]
+    invoices: Mapping[int, tuple[str, str, int]]  # number, imported by, newest line before it
+
+
+def _load_origins(conn: Connection, runner: Actor) -> _Origins:
+    of = invoices.c
+    rows = conn.execute(select(of.id, of.number, of.imported_by, of.lines_before))
+    approvers = select(users.c.name).where(users.c.role == Role.APPROVER.value)
+    return _Origins(
+        runner,
+        frozenset(conn.execute(approvers).scalars()),
+        {row.id: (row.number, row.imported_by, row.lines_before) for row in rows},
+    )
+
+
+def _hold_back(
+    certain: Sequence[Proposal], origins: _Origins
+) -> tuple[list[Proposal], list[Proposal]]:
+    """Split certain matches into those that post by themselves and those an approver must see."""
+    automatic, held = [], []
+    for proposal in certain:
+        doubt = _doubt_about_invoice(proposal, origins)
+        if not doubt:
+            automatic.append(proposal)
+            continue
+        first, *rest = proposal.evidence
+        evidence = (first, doubt, *rest)
+        held.append(replace(proposal, confidence=Confidence.LIKELY, evidence=evidence))
+    return automatic, held
+
+
+def _doubt_about_invoice(proposal: Proposal, origins: _Origins) -> str:
+    """Empty if the invoices are beyond doubt, otherwise a sentence for the approver."""
+    for part in proposal.allocations:
+        if part.invoice_id is None:
+            continue
+        number, importer, lines_before = origins.invoices[part.invoice_id]
+        if importer == origins.runner.name:
+            return f"But {number} was imported by {importer}, who also ran the matching"
+        if importer in origins.approvers:
+            continue
+        if min(proposal.line_ids) <= lines_before:
+            return f"But {number} was imported by {importer} after this payment was in the books"
+        if origins.runner.role is not Role.APPROVER:
+            return f"But {number} was imported by {importer} and no approver ran the matching"
+    return ""
+
+
+def _store_outcome(
+    conn: Connection,
+    actor: Actor,
+    account: Row[tuple[object, ...]],
+    lines: Mapping[int, BankLine],
+    outcome: Outcome,
+    automatic: Sequence[Proposal],
+    held: Sequence[Proposal],
+) -> RunResult:
+    suggested = [*outcome.review.values(), held]
+    _replace_suggestions(conn, account.id, suggested)
+    match_ids = store_proposals(conn, account.id, automatic, SUGGESTED, BY_RULE)
     locked = locked_through(conn)
     ready = []
-    for match_id, proposal in zip(match_ids, outcome.automatic, strict=True):
+    for match_id, proposal in zip(match_ids, automatic, strict=True):
         its_lines = [lines[i] for i in proposal.line_ids]
         day = first_open_day(locked, max(line.booked_on for line in its_lines))
         ready.append(
@@ -95,13 +195,14 @@ def run_matching(
             )
         )
     post_matches(conn, BY_RULE, ready)
-    reasons = [(i, "A proposal is waiting.", "Review it.") for i in outcome.review]
+    held_lines = [i for proposal in held for i in proposal.line_ids]
+    reasons = [(i, "A proposal is waiting.", "Review it.") for i in (*outcome.review, *held_lines)]
     reasons += [(i, e.reason, e.next_step) for i, e in outcome.exceptions.items()]
     _store_reasons(conn, reasons)
 
     result = RunResult(
-        automatic=sum(len(p.line_ids) for p in outcome.automatic),
-        review=len(outcome.review),
+        automatic=sum(len(p.line_ids) for p in automatic),
+        review=len(outcome.review) + len(held_lines),
         exceptions=len(outcome.exceptions),
     )
     facts = {
@@ -109,7 +210,7 @@ def run_matching(
         "review": result.review,
         "exceptions": result.exceptions,
     }
-    event = Event("run matching", f"account {account_name}", {}, facts)
+    event = Event("run matching", f"account {account.name}", {}, facts)
     audit_log.record(conn, actor.name, [event])
     return result
 
@@ -173,7 +274,8 @@ def post_matches(conn: Connection, actor: str, ready: Sequence[ReadyMatch]) -> N
         }
         action = "match automatically" if actor == BY_RULE else "approve"
         events.append(Event(action, f"match {match.id}", old, new))
-    add_entries(conn, actor, entries)
+    seal = add_entries(conn, actor, entries)
+    events[-1] = replace(events[-1], after={**events[-1].after, "sealed": seal})
     audit_log.record(conn, actor, events)
 
 

@@ -20,7 +20,7 @@
 {% if sheets|length > 1 %}<p class="picked">Answer {{ answer }} of {{ sheets|length }}. {% for s in sheets if s is not sameas chosen %}<a href="/review/{{ item.line.id }}?answer={{ sheets.index(s) + 1 }}">See answer {{ sheets.index(s) + 1 }}</a> {% endfor %}</p>{% endif %}
 {{ sum(chosen) }}
 <div class="needs"><p>{% if chosen.match.status == "proposed" %}Put forward by {{ chosen.match.proposed_by }}: {% else %}Needs you: {% endif %}{{ chosen.needs_you|join(" ") }}</p></div>
-{{ decide(visitor, chosen, item.line.id, "", blocked, open_day, site.settings.approval_limit|string ~ " " ~ visitor.currency) }}
+{{ decide(visitor, chosen, item.line.id, "", blocked, open_day) }}
 {% if unused %}<p class="rest"><span>Other open invoices of this customer:</span>{% for i in unused[:5] %}<span><b>{{ i.number }}</b> <span class="num">{{ i.open|money }}</span></span>{% endfor %}{% if unused|length > 5 %}<span>and {{ unused|length - 5 }} more</span>{% endif %}</p>{% endif %}
 {% elif sheets %}
 <p class="said"><small>The bank says, {{ item.line.booked_on|day }}:</small>{{ item.line.payer }} {{ item.line.text }}</p>

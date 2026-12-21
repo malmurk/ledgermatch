@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from starlette.datastructures import FormData
 from starlette.responses import Response
 
 from ledgermatch.domain.errors import InvalidRequest, NotAllowed
@@ -72,11 +73,10 @@ def choose_account(request: Request, form: CheckedForm) -> Response:
 def people(request: Request, done: str = "") -> Response:
     visitor = visitor_of(request)
     everybody = []
-    if visitor.can_approve:
+    if visitor.can_manage:
         with reading(request) as conn:
             everybody = users.list_users(conn, visitor.actor)
-    limit = site_of(request).settings.approval_limit
-    return page(request, "people.html", everybody=everybody, done=done, limit=limit)
+    return page(request, "people.html", everybody=everybody, done=done)
 
 
 @router.post("/people")
@@ -85,19 +85,60 @@ def add_person(request: Request, form: CheckedForm) -> Response:
     try:
         role = Role(text(form, "role"))
     except ValueError:
-        raise InvalidRequest("Choose viewer, preparer or approver") from None
+        raise InvalidRequest("Choose viewer, preparer, approver or administrator") from None
     with writing(request) as conn:
         added = users.add_user(conn, actor, text(form, "name"), role)
-        sign_in.set_password(conn, actor, added.name, str(form.get("password", "")))
-    return go("/people?done=added")
+        link = sign_in.reset_password(conn, actor, added.name)
+    return _link_page(request, added.name, link)
+
+
+@router.post("/people/reset")
+def reset_password(request: Request, form: CheckedForm) -> Response:
+    name = text(form, "name")
+    _not_a_demo_person(request, name)
+    with writing(request) as conn:
+        link = sign_in.reset_password(conn, visitor_of(request).actor, name)
+    return _link_page(request, name, link)
+
+
+def _link_page(request: Request, name: str, link: str) -> Response:
+    """The only time the link is shown. The database keeps its hash."""
+    scheme = "https" if site_of(request).secure else request.url.scheme
+    address = f"{scheme}://{request.headers.get('host', '')}/set-password?link={link}"
+    hours = sign_in.LINK_HOURS
+    return page(request, "link.html", name=name, address=address, hours=hours)
+
+
+def _not_a_demo_person(request: Request, name: str) -> None:
+    if name in {person.name for person in site_of(request).demo_people}:
+        raise NotAllowed("The passwords of the demo people stay as they are")
+
+
+@router.get("/set-password")
+def choose_password_form(request: Request, link: str = "") -> Response:
+    with reading(request) as conn:
+        name = sign_in.owner_of_link(conn, link)
+    return page(request, "set_password.html", link=link, name=name)
+
+
+@router.post("/set-password")
+def choose_password(request: Request, form: CheckedForm) -> Response:
+    sign_in.use_link(site_of(request).database, text(form, "link"), _password(form, "password"))
+    return go("/sign-in")
 
 
 @router.post("/people/password")
 def change_password(request: Request, form: CheckedForm) -> Response:
-    site, actor = site_of(request), visitor_of(request).actor
-    name = text(form, "name") or actor.name
-    if name in {person.name for person in site.demo_people}:
-        raise NotAllowed("The passwords of the four demo people stay as they are")
-    with writing(request) as conn:
-        sign_in.set_password(conn, actor, name, str(form.get("password", "")))
-    return go("/sign-in" if name == actor.name else "/people?done=password")
+    """One's own password, and nobody else's."""
+    actor = visitor_of(request).actor
+    if text(form, "name") not in ("", actor.name):
+        raise NotAllowed("Nobody can set the password of somebody else")
+    _not_a_demo_person(request, actor.name)
+    old, new = _password(form, "old"), _password(form, "password")
+    sign_in.change_password(site_of(request).database, actor, old, new)
+    return go("/sign-in")
+
+
+def _password(form: FormData, name: str) -> str:
+    value = form.get(name, "")
+    return value if isinstance(value, str) else ""

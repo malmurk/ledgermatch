@@ -15,7 +15,7 @@
 <ul class="roles">
 {% for person in site.demo_people %}
 <li><form method="post" action="/sign-in"><input type="hidden" name="next" value="{{ next }}"><input type="hidden" name="name" value="{{ person.name }}"><input type="hidden" name="password" value="{{ person.password }}">
-<button><b>{{ person.name }}, {{ person.role }}</b><span>{{ {"approver": "Accepts matches, undoes them, locks months", "preparer": "Imports files and puts matches forward", "viewer": "Reads everything, changes nothing"}[person.role] }}</span></button></form></li>
+<button><b>{{ person.name }}, {{ person.role }}</b><span>{{ {"approver": "Accepts matches, undoes them, locks months", "preparer": "Imports files and puts matches forward", "viewer": "Reads everything, changes nothing", "administrator": "Adds people and resets passwords"}[person.role] }}</span></button></form></li>
 {% endfor %}
 </ul>
 {% endif %}

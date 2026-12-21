@@ -18,6 +18,7 @@ from ledgermatch.domain.book import Book
 from ledgermatch.domain.matcher import Outcome, match_lines
 from ledgermatch.domain.money import Money, total
 from ledgermatch.domain.records import Account, BankLine, Invoice, MatchSettings, Proposal
+from ledgermatch.domain.roles import Role
 from ledgermatch.domain.statement import Statement, StatementLine
 from ledgermatch.importers.invoices import NewInvoice
 from ledgermatch.services import imports, ledger, matching, users
@@ -110,12 +111,13 @@ def _time_full_run(
         database.upgrade()
         start = time.perf_counter()
         with database.writing() as conn:
-            actor = users.add_first_approver(conn, "bench")
+            boss = users.add_first_administrator(conn, "administrator")
+            actor = users.add_user(conn, boss, "preparer", Role.PREPARER)
+            approver = users.add_user(conn, boss, "approver", Role.APPROVER)
             imports.add_bank_account(conn, actor, "Main", "BENCH1", CURRENCY)
             imports.import_invoices(conn, actor, new_invoices, "generated")
             imports.import_statement(conn, actor, "Main", statement, "generated")
-        with database.writing() as conn:
-            result = matching.run_matching(conn, actor, "Main", SETTINGS)
+        result = matching.run_matching(database, approver, "Main", SETTINGS)
         seconds = time.perf_counter() - start
         with database.reading() as conn:
             problems = ledger.check_ledger(conn, actor).problems

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
-from helpers import LIMIT, Office, eur, nov
+from helpers import Office, eur, nov
 from openpyxl import load_workbook
 from pypdf import PdfReader
 from sqlalchemy import Connection
@@ -48,7 +48,7 @@ def do(office: Office, operation: Callable[..., object], *args: object, **named:
 
 def approve_first(office: Office, actor: Actor | None = None) -> int:
     match_id = office.queue()[0].id
-    do(office, review.approve, actor or office.ana, match_id, LIMIT)
+    do(office, review.approve, actor or office.ana, match_id)
     return match_id
 
 
@@ -150,7 +150,7 @@ def test_a_match_posts_balanced_entries_and_an_undo_frees_both_sides(office: Off
     )
     parts = [PartRequest("receivables", "99.96", "INV-20519")]
     new_id = do(office, review.propose, office.pat, [line_id], parts, "by hand")
-    do(office, review.approve, office.ana, new_id, LIMIT)
+    do(office, review.approve, office.ana, new_id)
     assert office.open_minor("INV-20519") == 4 and office.problems() == []
 
 
@@ -191,10 +191,10 @@ def test_approving_one_answer_closes_the_other(office: Office) -> None:
     office.add_lines((2, "50.00", "FERN BOOKS", ""))
     office.match()
     first, second = office.queue()
-    do(office, review.approve, office.ana, first.id, LIMIT)
+    do(office, review.approve, office.ana, first.id)
     assert office.queue() == []
     with pytest.raises(AlreadyDecided):
-        do(office, review.approve, office.ana, second.id, LIMIT)
+        do(office, review.approve, office.ana, second.id)
 
 
 def test_exceptions_list_has_reasons(office: Office) -> None:
@@ -239,9 +239,9 @@ def test_an_invoice_cannot_be_paid_beyond_its_open_amount(office: Office) -> Non
     office.add_lines((2, "50.00", "FERN BOOKS", ""), (2, "50.00", "FERN BOOKS", ""))
     office.match()
     first, second = office.queue()
-    do(office, review.approve, office.ana, first.id, LIMIT)
+    do(office, review.approve, office.ana, first.id)
     with pytest.raises(AlreadyDecided, match="open amount"):
-        do(office, review.approve, office.ana, second.id, LIMIT)
+        do(office, review.approve, office.ana, second.id)
 
 
 # Matches by hand
@@ -259,7 +259,7 @@ def test_a_person_edits_a_proposal(office: Office) -> None:
     assert [m.id for m in office.queue()] == [new_id]
     office.match()  # a run leaves a colleague's proposal alone
     assert [m.id for m in office.queue()] == [new_id]
-    do(office, review.approve, office.ana, new_id, LIMIT)
+    do(office, review.approve, office.ana, new_id)
     assert office.open_minor("INV-20519") == 3_900 and office.problems() == []
 
 
@@ -285,7 +285,7 @@ def test_a_match_by_hand_that_makes_no_sense_is_refused(
 # Roles
 
 
-def test_nobody_approves_their_own_proposal_above_the_limit(office: Office) -> None:
+def test_nobody_approves_their_own_proposal(office: Office) -> None:
     office.add_invoices(("INV-1", "Fern", "1000.00"), ("INV-2", "Fern", "1000.01"))
     office.add_lines((2, "1000.00", "F", ""), (3, "1000.01", "F", ""))
     small = do(
@@ -304,10 +304,11 @@ def test_nobody_approves_their_own_proposal_above_the_limit(office: Office) -> N
         [PartRequest("receivables", "1000.01", "INV-2")],
         "",
     )
-    do(office, review.approve, office.ana, small, LIMIT)
-    with pytest.raises(NotAllowed, match="another approver"):
-        do(office, review.approve, office.ana, large, LIMIT)
-    do(office, review.approve, office.bo, large, LIMIT)
+    with pytest.raises(NotAllowed, match="nother approver"):
+        do(office, review.approve, office.ana, small)
+    with pytest.raises(NotAllowed, match="nother approver"):
+        do(office, review.approve, office.ana, large)
+    do(office, review.approve, office.bo, large)
 
 
 def test_a_small_line_cannot_hide_a_large_write_off(office: Office) -> None:
@@ -316,7 +317,7 @@ def test_a_small_line_cannot_hide_a_large_write_off(office: Office) -> None:
     parts = [PartRequest("receivables", "5000.00", "INV-1"), PartRequest("differences", "-4999.00")]
     match_id = do(office, review.propose, office.ana, [1], parts, "")
     with pytest.raises(NotAllowed):
-        do(office, review.approve, office.ana, match_id, LIMIT)
+        do(office, review.approve, office.ana, match_id)
 
 
 def test_putting_forward_a_suggestion_makes_it_your_own(office: Office) -> None:
@@ -326,8 +327,8 @@ def test_putting_forward_a_suggestion_makes_it_your_own(office: Office) -> None:
     match_id = office.queue()[0].id
     do(office, review.put_forward, office.ana, match_id)
     with pytest.raises(NotAllowed):
-        do(office, review.approve, office.ana, match_id, LIMIT)
-    do(office, review.approve, office.bo, match_id, LIMIT)
+        do(office, review.approve, office.ana, match_id)
+    do(office, review.approve, office.bo, match_id)
 
 
 OPERATIONS: dict[str, tuple[set[str], Callable[[Connection, Actor, Office], object]]] = {
@@ -341,18 +342,18 @@ OPERATIONS: dict[str, tuple[set[str], Callable[[Connection, Actor, Office], obje
         {"Pat", "Ana"},
         lambda c, a, o: imports.save_profile(c, a, "p", ColumnProfile("d", "p", "t", "a")),
     ),
-    "match": ({"Pat", "Ana"}, lambda c, a, o: matching.run_matching(c, a, "Main", matching.MatchSettings())),
+    "match": ({"Pat", "Ana"}, lambda c, a, o: matching.run_matching(o.db, a, "Main", matching.MatchSettings())),
     "propose": (
         {"Pat", "Ana"},
         lambda c, a, o: review.propose(c, a, [2], [PartRequest("customer_credit", "9.00")], ""),
     ),
     "put forward": ({"Pat", "Ana"}, lambda c, a, o: review.put_forward(c, a, 2)),
     "reject": ({"Pat", "Ana"}, lambda c, a, o: review.reject(c, a, 2, "no")),
-    "approve": ({"Ana"}, lambda c, a, o: review.approve(c, a, 2, LIMIT)),
+    "approve": ({"Ana"}, lambda c, a, o: review.approve(c, a, 2)),
     "undo": ({"Ana"}, lambda c, a, o: review.undo(c, a, 1, "no")),
     "lock": ({"Ana"}, lambda c, a, o: month_end.lock_month(c, a, NOVEMBER)),
-    "add user": ({"Ana"}, lambda c, a, o: users.add_user(c, a, "New", Role.VIEWER)),
-    "list users": ({"Ana"}, lambda c, a, o: users.list_users(c, a)),
+    "add user": ({"Kim"}, lambda c, a, o: users.add_user(c, a, "New", Role.VIEWER)),
+    "list users": ({"Kim"}, lambda c, a, o: users.list_users(c, a)),
     "read queue": ({"Vic", "Pat", "Ana"}, lambda c, a, o: review.list_queue(c, a, "Main")),
     "read match": ({"Vic", "Pat", "Ana"}, lambda c, a, o: review.get_match(c, a, 1)),
     "read exceptions": ({"Vic", "Pat", "Ana"}, lambda c, a, o: review.list_exceptions(c, a, "Main")),
@@ -372,7 +373,9 @@ def test_every_operation_checks_the_role(office: Office, name: str) -> None:
     [posted] = office.posted_ids()
     [suggested] = [m.id for m in office.queue()]
     allowed, operation = OPERATIONS[name]
-    for actor in (office.vic, office.pat, office.ana):
+    if allowed >= {"Vic"}:
+        allowed = allowed | {"Kim"}  # an administrator reads like a viewer
+    for actor in (office.vic, office.pat, office.ana, office.kim):
         conn = office.db.engine.connect()
         try:
             text = {1: posted, 2: suggested}
@@ -394,7 +397,7 @@ def _with_ids(
     real: dict[str, Callable[[Connection, Actor, Office], object]] = {
         "put forward": lambda c, a, o: review.put_forward(c, a, ids[2]),
         "reject": lambda c, a, o: review.reject(c, a, ids[2], "no"),
-        "approve": lambda c, a, o: review.approve(c, a, ids[2], LIMIT),
+        "approve": lambda c, a, o: review.approve(c, a, ids[2]),
         "undo": lambda c, a, o: review.undo(c, a, ids[1], "no"),
     }
     return real.get(name, operation)
@@ -450,14 +453,14 @@ def test_a_locked_month_rejects_changes(office: Office) -> None:
                    lines=(*office.statement((30, "20.00", "NOBODY", "")).lines, *late.lines))  # fmt: skip
     for change in (
         lambda: do(office, review.undo, office.ana, first, "x"),
-        lambda: do(office, review.approve, office.ana, by_hand, LIMIT),
+        lambda: do(office, review.approve, office.ana, by_hand),
         lambda: office.store(late),
         lambda: do(office, month_end.lock_month, office.ana, NOVEMBER),
     ):
         with pytest.raises(PeriodLocked):
             change()
     december = nov(30).replace(month=12, day=1)
-    do(office, review.approve, office.ana, by_hand, LIMIT, posted_on=december)
+    do(office, review.approve, office.ana, by_hand, posted_on=december)
     do(office, review.undo, office.ana, first, "x", posted_on=december)
     after = report(office)
     assert after.rows() == before.rows()

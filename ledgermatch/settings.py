@@ -15,7 +15,6 @@ from ledgermatch.domain.records import FeeSchedule, MatchSettings
 @dataclass(frozen=True, slots=True)
 class Settings:
     matching: MatchSettings = field(default_factory=MatchSettings)
-    approval_limit: Decimal = Decimal("1000")  # above this, nobody approves their own proposal
     max_file_bytes: int = 20_000_000
     max_rows: int = 50_000
 

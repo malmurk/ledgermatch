@@ -24,11 +24,15 @@ def list_users(conn: Connection, actor: Actor) -> list[Actor]:
     return [Actor(row.name, Role(row.role)) for row in rows]
 
 
-def add_first_approver(conn: Connection, name: str) -> Actor:
-    """Create the first user of an empty database. Refused as soon as any user exists."""
-    if conn.execute(select(func.count()).select_from(users)).scalar_one() > 0:
-        raise NotAllowed("There are users already. An approver can add more")
-    return _insert(conn, name, name, Role.APPROVER)
+def add_first_administrator(conn: Connection, name: str) -> Actor:
+    """Create the first administrator, who adds everybody else. Works only once.
+
+    A database from before this role existed has approvers but no administrator. It gets one here.
+    """
+    is_one = users.c.role == Role.ADMINISTRATOR.value
+    if conn.execute(select(func.count()).select_from(users).where(is_one)).scalar_one() > 0:
+        raise NotAllowed("There is an administrator already, who can add more people")
+    return _insert(conn, name, name, Role.ADMINISTRATOR)
 
 
 def add_user(conn: Connection, actor: Actor, name: str, role: Role) -> Actor:
@@ -40,6 +44,8 @@ def _insert(conn: Connection, by: str, name: str, role: Role) -> Actor:
     name = name.strip()
     if not 1 <= len(name) <= 100 or name.lower() == "rule":
         raise InvalidRequest("A user name has 1 to 100 characters and is not the word rule")
+    if not name.isprintable():
+        raise InvalidRequest("The name holds a control character")
     if conn.execute(select(users.c.id).where(users.c.name == name)).first():
         raise InvalidRequest(f"There is a user called {name!r} already")
     conn.execute(insert(users).values(name=name, role=role.value))

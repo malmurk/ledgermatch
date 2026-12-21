@@ -19,6 +19,7 @@ from starlette.responses import RedirectResponse, Response
 
 from ledgermatch.database import Database
 from ledgermatch.domain.errors import NotAllowed, NotFound
+from ledgermatch.domain.money import digits_of
 from ledgermatch.domain.roles import Actor, Role
 from ledgermatch.services import imports, lists, sign_in
 from ledgermatch.services.sign_in import Session
@@ -26,7 +27,7 @@ from ledgermatch.settings import Settings
 from ledgermatch.web import words
 
 HERE = Path(__file__).parent
-PUBLIC_PATHS = ("/sign-in", "/healthz")
+PUBLIC_PATHS = ("/sign-in", "/set-password", "/healthz")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,11 +73,15 @@ class Visitor:
 
     @property
     def can_prepare(self) -> bool:
-        return self.actor.role is not Role.VIEWER
+        return self.actor.role in (Role.PREPARER, Role.APPROVER)
 
     @property
     def can_approve(self) -> bool:
         return self.actor.role is Role.APPROVER
+
+    @property
+    def can_manage(self) -> bool:
+        return self.actor.role is Role.ADMINISTRATOR
 
     @property
     def currency(self) -> str:
@@ -215,7 +220,7 @@ templates.env.globals.update(
 )
 templates.env.filters.update(
     money=words.money_html, figure=words.figure_html, day=words.day, moment=words.moment,
-    plain=words.plain_words,
+    plain=words.plain_words, digits=digits_of, minor=words.minor_html,
 )  # fmt: skip
 
 

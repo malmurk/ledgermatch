@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import hashlib
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import Connection, case, func, insert, select
+from sqlalchemy import Connection, case, func, insert, select, update
 
 from ledgermatch.domain.errors import PeriodLocked
 from ledgermatch.domain.journal import Entry, Posting, reversal_of
@@ -15,6 +17,7 @@ from ledgermatch.domain.records import Account
 from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.services.audit_log import now
 from ledgermatch.tables import (
+    audit_head,
     bank_accounts,
     bank_lines,
     invoices,
@@ -37,7 +40,8 @@ class NewEntry:
 
 def locked_through(conn: Connection) -> date | None:
     """The last locked day, or None. Locking a month also locks everything before it."""
-    last: date | None = conn.execute(select(func.max(period_locks.c.last_day))).scalar_one()
+    in_force = select(func.max(period_locks.c.last_day)).where(period_locks.c.reopened_at.is_(None))
+    last: date | None = conn.execute(in_force).scalar_one()
     return last
 
 
@@ -51,10 +55,17 @@ def first_open_day(locked: date | None, wished: date) -> date:
     return locked + timedelta(days=1)
 
 
-def add_entries(conn: Connection, actor: str, new: Sequence[NewEntry]) -> None:
-    """The only place that writes to the ledger. It never changes what is there already."""
+type Seal = dict[str, object]
+
+
+def add_entries(conn: Connection, actor: str, new: Sequence[NewEntry]) -> Seal:
+    """The only place that writes to the ledger. It never changes what is there already.
+
+    Returns the seal of the new entries: a hash over them. The caller puts it into its audit
+    record as "sealed", and services/proof.py compares the two later.
+    """
     if not new:
-        return
+        return {}
     locked = locked_through(conn)
     for item in new:
         if locked is not None and item.posted_on <= locked:
@@ -90,9 +101,39 @@ def add_entries(conn: Connection, actor: str, new: Sequence[NewEntry]) -> None:
         for posting in item.entry.postings
     ]
     conn.execute(insert(postings), posting_rows)
+    after = conn.execute(select(audit_head.c.last_entry)).scalar_one()
+    through = max(entry_ids)
+    conn.execute(update(audit_head).values(last_entry=through))
+    texts = (text for _, text in entry_texts(conn, after, through))
+    return {"entries_through": through, "hash": hash_of(texts)}
 
 
-def reverse_match_entry(conn: Connection, actor: str, match_id: int, posted_on: date) -> None:
+def hash_of(texts: Iterator[str]) -> str:
+    digest = hashlib.sha256()
+    for text in texts:
+        digest.update(text.encode() + b"\n")
+    return digest.hexdigest()
+
+
+def entry_texts(
+    conn: Connection, after: int = 0, through: int | None = None
+) -> Iterator[tuple[int, str]]:
+    """Entries with their postings as text, in the order of their ids. Input for the seal."""
+    head, side = select(journal_entries), select(postings)
+    if after:
+        head = head.where(journal_entries.c.id > after)
+        side = side.where(postings.c.entry_id > after)
+    if through is not None:
+        head = head.where(journal_entries.c.id <= through)
+        side = side.where(postings.c.entry_id <= through)
+    sides: dict[int, list[str]] = defaultdict(list)
+    for row in conn.execute(side.order_by(postings.c.entry_id, postings.c.id)):
+        sides[row.entry_id].append("|".join(map(str, row)))
+    for row in conn.execute(head.order_by(journal_entries.c.id)):
+        yield row.id, " ".join(["|".join(map(str, row)), *sides.pop(row.id, [])])
+
+
+def reverse_match_entry(conn: Connection, actor: str, match_id: int, posted_on: date) -> Seal:
     """Cancel the entry of a match with its mirror image."""
     header = conn.execute(
         select(journal_entries).where(
@@ -108,7 +149,7 @@ def reverse_match_entry(conn: Connection, actor: str, match_id: int, posted_on: 
         ),
     )
     new = NewEntry(reversal_of(original), posted_on, header.bank_account_id, match_id, header.id)
-    add_entries(conn, actor, [new])
+    return add_entries(conn, actor, [new])
 
 
 @dataclass(frozen=True, slots=True)

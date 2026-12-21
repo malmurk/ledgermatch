@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import Decimal
 
 from fastapi import APIRouter, Request
 from sqlalchemy import Connection
@@ -11,6 +10,7 @@ from starlette.datastructures import FormData
 from starlette.responses import Response
 
 from ledgermatch.domain.errors import InvalidRequest, LedgermatchError
+from ledgermatch.domain.month_end import check_day
 from ledgermatch.domain.records import Account
 from ledgermatch.domain.roles import Actor
 from ledgermatch.services import audit_log, ledger, lists, matching, review
@@ -46,11 +46,9 @@ def sheets_for(
     return [build_sheet(match, known, largest) for match in matches]
 
 
-def own_above_limit(request: Request, match: MatchView) -> bool:
+def is_own(request: Request, match: MatchView) -> bool:
     """True if the four-eyes rule will refuse this person. The service checks it again."""
-    limit = site_of(request).settings.approval_limit
-    size = review.size_of(match.lines, match.allocations)
-    return match.proposed_by == visitor_of(request).actor.name and size.amount > limit
+    return match.proposed_by == visitor_of(request).actor.name
 
 
 def day_for_locked(conn: Connection, match: MatchView) -> date | None:
@@ -110,7 +108,7 @@ def review_line(request: Request, line_id: int, answer: int = 0, done: int = 0) 
     return page(
         request, "review.html", item=item, sheets=sheets, chosen=chosen, answer=answer,
         place=place, queue=queue, queue_start=start, jumps=jumps, unused=unused, done=said,
-        open_day=open_day, blocked=chosen is not None and own_above_limit(request, chosen.match),
+        open_day=open_day, blocked=chosen is not None and is_own(request, chosen.match),
     )  # fmt: skip
 
 
@@ -161,7 +159,7 @@ def _after_decision(request: Request, form: FormData, conn: Connection, match_id
 def _day(form: FormData) -> date | None:
     value = text(form, "posted_on")
     try:
-        return date.fromisoformat(value) if value else None
+        return check_day(date.fromisoformat(value)) if value else None
     except ValueError:
         raise InvalidRequest("Write the day like 2026-12-01") from None
 
@@ -172,8 +170,7 @@ def accept(request: Request, match_id: int, form: CheckedForm) -> Response:
     visitor = visitor_of(request)
     with writing(request) as conn:
         if visitor.can_approve:
-            limit = site_of(request).settings.approval_limit
-            review.approve(conn, visitor.actor, match_id, limit, _day(form))
+            review.approve(conn, visitor.actor, match_id, _day(form))
         else:
             review.put_forward(conn, visitor.actor, match_id)
         target = _after_decision(request, form, conn, match_id)
@@ -242,7 +239,7 @@ def _change_page(
 
 @router.post("/lines/{line_id}/match")
 def save_change(request: Request, line_id: int, form: CheckedForm) -> Response:
-    """Put a match by hand forward. An approver may accept it in the same step."""
+    """Put a match by hand forward. Somebody else has to accept it."""
     visitor = visitor_of(request)
     typed = zip(texts(form, "account"), texts(form, "invoice"), texts(form, "amount"), strict=False)
     parts = [
@@ -258,9 +255,6 @@ def save_change(request: Request, line_id: int, form: CheckedForm) -> Response:
             match_id = review.propose(
                 conn, visitor.actor, sorted(chosen), parts, note, replaces=replaces or None
             )
-            if text(form, "then") == "accept" and visitor.can_approve:
-                limit: Decimal = site_of(request).settings.approval_limit
-                review.approve(conn, visitor.actor, match_id, limit, _day(form))
             target = _after_decision(request, FormData(), conn, match_id)
         return go(target)
     except LedgermatchError as error:
@@ -272,6 +266,6 @@ def save_change(request: Request, line_id: int, form: CheckedForm) -> Response:
 @router.post("/match")
 def run_matching(request: Request) -> Response:
     settings = site_of(request).settings.matching
-    with writing(request) as conn:
-        done = matching.run_matching(conn, visitor_of(request).actor, account_of(request), settings)
+    database, actor = site_of(request).database, visitor_of(request).actor
+    done = matching.run_matching(database, actor, account_of(request), settings)
     return go(f"/lines?ran={done.automatic}-{done.review}-{done.exceptions}")

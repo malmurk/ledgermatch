@@ -36,6 +36,7 @@ PEOPLE = (
     DemoPerson("Bo", "approver", "bob-demo-2026"),
     DemoPerson("Pat", "preparer", "pat-demo-2026"),
     DemoPerson("Vic", "viewer", "vic-demo-2026"),
+    DemoPerson("Kim", "administrator", "kim-demo-2026"),
 )
 MAIN, SHOP = "Main account", "Shop account"
 _SHOP_NUMBER = "DE00 9000 0000 0000 0002 00"
@@ -153,12 +154,14 @@ def build(database: Database, settings: Settings) -> dict[str, bytes]:
     new = [*_hand_written_invoices(), *month.invoices]
     generated = [line for line, _ in month.lines]
     with database.writing() as conn:
-        ana = users.add_first_approver(conn, "Ana")
-        bo = users.add_user(conn, ana, "Bo", Role.APPROVER)
-        pat = users.add_user(conn, ana, "Pat", Role.PREPARER)
-        users.add_user(conn, ana, "Vic", Role.VIEWER)
+        kim = users.add_first_administrator(conn, "Kim")
+        ana = users.add_user(conn, kim, "Ana", Role.APPROVER)
+        bo = users.add_user(conn, kim, "Bo", Role.APPROVER)
+        pat = users.add_user(conn, kim, "Pat", Role.PREPARER)
+        users.add_user(conn, kim, "Vic", Role.VIEWER)
         for person in PEOPLE:
-            sign_in.set_password(conn, ana, person.name, person.password)
+            actor = Actor(person.name, Role(person.role))
+            sign_in.set_password(conn, actor, person.password)
         imports.add_bank_account(conn, ana, MAIN, "DE00 9000 0000 0000 0001 00", CURRENCY)
         imports.add_bank_account(conn, ana, SHOP, _SHOP_NUMBER, CURRENCY)
         profile = ColumnProfile("Date", "Name", "Text", amount="Amount", balance="Balance")
@@ -172,31 +175,30 @@ def build(database: Database, settings: Settings) -> dict[str, bytes]:
         )
         shop = _statement(date(2026, 10, 1), date(2026, 10, 31), eur("2400.00"), [shop_line])
         imports.import_statement(conn, pat, SHOP, shop, "shop-2026-10.csv")
-        for name in (MAIN, SHOP):
-            matching.run_matching(conn, pat, name, settings.matching)
+    for name in (MAIN, SHOP):
+        matching.run_matching(database, ana, name, settings.matching)
+    with database.writing() as conn:
         month_end.lock_month(conn, ana, Month(2026, 10))
 
         lines = _november(generated)
         november = _statement(date(2026, 11, 1), date(2026, 11, 30), october.closing, lines)
         imports.import_statement(conn, pat, MAIN, november, "statement-2026-11.csv")
-        matching.run_matching(conn, pat, MAIN, settings.matching)
-        _decide_a_little(conn, ana, bo, pat, settings)
+    matching.run_matching(database, ana, MAIN, settings.matching)
+    with database.writing() as conn:
+        _decide_a_little(conn, ana, bo, pat)
     return _samples(november.closing, shop.closing)
 
 
-def _decide_a_little(
-    conn: Connection, ana: Actor, bo: Actor, pat: Actor, settings: Settings
-) -> None:
+def _decide_a_little(conn: Connection, ana: Actor, bo: Actor, pat: Actor) -> None:
     """A few decisions by people, so that the queue and the history look lived in."""
     queue = review.list_queue(conn, pat, MAIN, limit=200)
     cedar = next(m for m in queue if m.lines[0].payer == "CEDAR PARK SCHOOLS")
     review.put_forward(conn, pat, cedar.id)
     by_rule = {m.rule: m for m in reversed(queue) if len(m.lines) == 1}
-    limit = settings.approval_limit
     typos = [m for m in queue if m.rule == "reference_with_typo"]
-    small = [m for m in typos if review.size_of(m.lines, m.allocations).amount < limit]
+    small = [m for m in typos if m.lines[0].amount < eur("1000.00")]
     for match in small[:3]:
-        review.approve(conn, bo, match.id, limit)
+        review.approve(conn, bo, match.id)
     if small:
         review.undo(conn, bo, small[0].id, "The customer meant another invoice")
     if "duplicate_payment" in by_rule:

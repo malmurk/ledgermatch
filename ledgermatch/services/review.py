@@ -12,12 +12,12 @@ from sqlalchemy import Connection, func, or_, select, update
 
 from ledgermatch.domain.errors import AlreadyDecided, InvalidRequest, NotFound, PeriodLocked
 from ledgermatch.domain.journal import entry_for_match
-from ledgermatch.domain.money import Money, total
+from ledgermatch.domain.money import Money, check_size
 from ledgermatch.domain.records import Account, Allocation, BankLine, Confidence, Proposal
 from ledgermatch.domain.roles import Actor, Permission, check_four_eyes
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
-from ledgermatch.services.ledger import locked_through, reverse_match_entry
+from ledgermatch.services.ledger import Seal, locked_through, reverse_match_entry
 from ledgermatch.services.matching import (
     POSTED,
     PROPOSED,
@@ -268,6 +268,7 @@ def _read_part(conn: Connection, part: PartRequest, currency: str) -> Allocation
     try:
         account = Account(part.account)
         amount = Money(Decimal(part.amount), currency)
+        check_size(amount)
     except (ValueError, ArithmeticError):
         raise InvalidRequest(f"{part.account} {part.amount!r} is not a valid part") from None
     if account not in _ALLOWED_ACCOUNTS or amount.is_zero():
@@ -288,23 +289,17 @@ def _read_part(conn: Connection, part: PartRequest, currency: str) -> Allocation
     return Allocation(account, amount, invoice.id)
 
 
-def approve(
-    conn: Connection, actor: Actor, match_id: int, limit: Decimal, posted_on: date | None = None
-) -> None:
-    """Post a proposal to the ledger.
+def approve(conn: Connection, actor: Actor, match_id: int, posted_on: date | None = None) -> None:
+    """Post a proposal to the ledger. Nobody approves what they put forward themselves.
 
-    `limit` is Settings.approval_limit. The entry gets the date of the bank line. If that
-    month is locked, give a day in an open month.
+    The entry gets the date of the bank line. If that month is locked, give a day in an open
+    month, not later than today.
     """
     actor.must_be_allowed_to(Permission.APPROVE)
     match = get_match(conn, actor, match_id)
     _must_be(match, SUGGESTED, PROPOSED)
-    size = size_of(match.lines, match.allocations)
-    check_four_eyes(match.proposed_by, actor.name, size, Money(limit, size.currency))
-    last_day = max(line.booked_on for line in match.lines)
-    if posted_on is not None and posted_on < last_day:
-        raise InvalidRequest("A match cannot be dated before its bank line")
-    day = posted_on or last_day
+    check_four_eyes(match.proposed_by, actor.name, "put this match forward")
+    day = _entry_day(conn, max(line.booked_on for line in match.lines), posted_on)
     ready = ReadyMatch(
         match.id,
         match.bank_account_id,
@@ -316,18 +311,6 @@ def approve(
     )
     post_matches(conn, actor.name, [ready])
     _close_other_answers(conn, actor, match)
-
-
-def size_of(lines: Sequence[BankLine], allocations: Sequence[Allocation]) -> Money:
-    """How much money a match moves, for the approval limit.
-
-    Example: a bank line of 1 that pays an invoice of 5,000 and writes off 4,999 counts as
-    9,999, so a small bank line cannot hide a large write-off.
-    """
-    currency = lines[0].amount.currency
-    from_bank = total((abs(line.amount) for line in lines), currency)
-    into_parts = total((abs(part.amount) for part in allocations), currency)
-    return into_parts if from_bank < into_parts else from_bank
 
 
 def _close_other_answers(conn: Connection, actor: Actor, match: MatchView) -> None:
@@ -367,21 +350,35 @@ def undo(
     actor.must_be_allowed_to(Permission.UNDO)
     match = get_match(conn, actor, match_id)
     _must_be(match, POSTED)
-    original_day = _posting_day(conn, match_id)
-    day = posted_on or original_day
-    if day < original_day:
-        raise InvalidRequest("A reversal cannot be dated before the entry it cancels")
-    locked = locked_through(conn)
-    if locked is not None and day <= locked:
-        raise PeriodLocked(f"{day} is in a locked month. Give a day after {locked}")
+    if not reason.strip():
+        raise InvalidRequest("Say why the match is undone")
+    day = _entry_day(conn, _posting_day(conn, match_id), posted_on)
     change_status(conn, match_id, POSTED, UNDONE, actor.name)
     conn.execute(update(bank_lines).where(bank_lines.c.match_id == match_id).values(match_id=None))
     _set_reason(conn, match, "An earlier match was undone.", "Match it by hand, or run again.")
     for part in match.allocations:
         if part.account is Account.RECEIVABLES and part.invoice_id is not None:
             _give_back(conn, part.invoice_id, part.amount.to_minor())
-    reverse_match_entry(conn, actor.name, match_id, day)
-    _record_status(conn, actor, "undo", match_id, POSTED, UNDONE, reason)
+    seal = reverse_match_entry(conn, actor.name, match_id, day)
+    _record_status(conn, actor, "undo", match_id, POSTED, UNDONE, reason, seal)
+
+
+def _entry_day(conn: Connection, natural: date, wished: date | None) -> date:
+    """The day of an entry. Another day than the natural one is allowed only after a lock.
+
+    Example: a line of 14 November is posted on 14 November. With November locked, the person
+    gives a day from 1 December to today.
+    """
+    locked = locked_through(conn)
+    if locked is None or natural > locked:
+        if wished not in (None, natural):
+            raise InvalidRequest(f"The month is open, so the entry gets the date {natural}")
+        return natural
+    if wished is None or wished <= locked:
+        raise PeriodLocked(f"{wished or natural} is in a locked month. Give a day after {locked}")
+    if wished > audit_log.today():
+        raise InvalidRequest(f"{wished} is in the future. The latest day is today")
+    return wished
 
 
 def _posting_day(conn: Connection, match_id: int) -> date:
@@ -421,8 +418,13 @@ def _set_reason(conn: Connection, match: MatchView, reason: str, next_step: str)
 
 
 def _record_status(
-    conn: Connection, actor: Actor, action: str, match_id: int, old: str, new: str, note: str = ""
-) -> None:
-    after = {"status": new, "note": note} if note else {"status": new}
+    conn: Connection, actor: Actor, action: str, match_id: int, old: str, new: str, note: str = "",
+    seal: Seal | None = None,
+) -> None:  # fmt: skip
+    after: dict[str, object] = {"status": new}
+    if note:
+        after["note"] = note
+    if seal:
+        after["sealed"] = seal
     event = Event(action, f"match {match_id}", {"status": old}, after)
     audit_log.record(conn, actor.name, [event])

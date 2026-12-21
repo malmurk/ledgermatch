@@ -24,11 +24,11 @@ from ledgermatch.importers.camt053 import read_camt053
 from ledgermatch.importers.csv_statement import ColumnProfile, read_csv_statement
 from ledgermatch.importers.invoices import read_invoices
 from ledgermatch.services import (
-    audit_log,
     imports,
     ledger,
     matching,
     month_end,
+    proof,
     review,
     sign_in,
     users,
@@ -109,8 +109,10 @@ def import_invoices(
     print(f"{done.new} new invoices, {done.already_there} were there already")
 
 
-def match(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
-    done = matching.run_matching(conn, actor, args.account, settings.matching)
+def match(database: Database, args: argparse.Namespace, settings: Settings) -> None:
+    with database.reading() as conn:
+        actor = users.get_actor(conn, args.user)
+    done = matching.run_matching(database, actor, args.account, settings.matching)
     print(f"{done.automatic} lines matched automatically")
     print(f"{done.review} lines wait for a person, see: queue")
     print(f"{done.exceptions} lines have no answer, see: exceptions")
@@ -144,7 +146,7 @@ def put_forward(
 
 
 def approve(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
-    review.approve(conn, actor, args.match, settings.approval_limit)
+    review.approve(conn, actor, args.match)
     print(f"Match {args.match} is in the ledger")
 
 
@@ -162,8 +164,7 @@ def check(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Se
     result = ledger.check_ledger(conn, actor)
     for debits, credits in result.totals.values():
         print(f"Debits {debits}, credits {credits}")
-    broken = audit_log.verify(conn, actor)
-    problems = result.problems + ([f"Audit trail: {broken}"] if broken else [])
+    problems = result.problems + proof.check_against_audit(conn, actor)
     if problems:
         raise LedgermatchError("; ".join(problems))
     print("The ledger balances and the audit trail is intact")
@@ -189,12 +190,34 @@ def lock(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Set
     print(f"{args.month} is locked")
 
 
+def ask_to_reopen(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
+    month_end.ask_to_reopen(conn, actor, Month.parse(args.month), args.reason)
+    print(f"{args.month} stays locked until another approver confirms with: reopen")
+
+
+def reopen(conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings) -> None:
+    month_end.reopen_month(conn, actor, Month.parse(args.month))
+    print(f"{args.month} is open again")
+
+
+def reset_password(
+    conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
+) -> None:
+    link = sign_in.reset_password(conn, actor, args.name)
+    print(
+        f"Give {args.name} this address on your site. It works once, for {sign_in.LINK_HOURS} hours:"
+    )
+    print(f"/set-password?link={link}")
+
+
 def set_password(
     conn: Connection, actor: Actor, args: argparse.Namespace, settings: Settings
 ) -> None:
     password = os.environ.get("LEDGERMATCH_NEW_PASSWORD") or getpass.getpass("New password: ")
-    sign_in.set_password(conn, actor, args.name, password)
-    print(f"{args.name} can sign in with the new password")
+    sign_in.set_password(conn, actor, password)
+    print(f"{actor.name} can sign in with the new password")
 
 
 # The web pages
@@ -231,7 +254,8 @@ def _run_site(site: Site, args: argparse.Namespace) -> int:
     try:
         uvicorn.run(
             create_app(site), host=args.host, port=args.port, log_level="warning",
-            server_header=False,
+            server_header=False, proxy_headers=bool(args.proxy),
+            forwarded_allow_ips=args.proxy or None,
         )  # fmt: skip
     finally:
         site.database.engine.dispose()
@@ -258,8 +282,8 @@ def _build_parser() -> argparse.ArgumentParser:
         sub.set_defaults(run=run)
         return sub
 
-    init = commands.add_parser("init", help="create the tables and the first approver")
-    init.add_argument("approver")
+    init = commands.add_parser("init", help="create the tables and the first administrator")
+    init.add_argument("administrator")
     bench = commands.add_parser("bench", help="run the benchmark")
     bench.add_argument("--seed", type=int, default=7)
     bench.add_argument("--size", type=int, default=10_000)
@@ -276,7 +300,9 @@ def _build_parser() -> argparse.ArgumentParser:
     statement.add_argument("--closing", type=Decimal)
     invoice = command(import_invoices, "import-invoices", "import CSV or XLSX")
     invoice.add_argument("file", type=Path)
-    command(match, "match", "run the rules over all waiting lines", "account")
+    commands.add_parser("match", help="run the rules over all waiting lines").add_argument(
+        "account"
+    )
     for run, name, help_text in (
         (queue, "queue", "proposals that wait for a person"),
         (exceptions, "exceptions", "lines without an answer, with the reason"),
@@ -296,8 +322,11 @@ def _build_parser() -> argparse.ArgumentParser:
     month = command(report, "report", "the month-end report", "account", "month")
     month.add_argument("--pdf", type=Path)
     month.add_argument("--xlsx", type=Path)
-    command(lock, "lock", "close a month for good", "month")
-    command(set_password, "set-password", "let a person sign in to the web pages", "name")
+    command(lock, "lock", "close a month", "month")
+    command(ask_to_reopen, "ask-to-reopen", "first step: say why", "month", "reason")
+    command(reopen, "reopen", "second step, by another approver", "month")
+    command(set_password, "set-password", "set your own password for the web pages")
+    command(reset_password, "reset-password", "make a link to choose a password", "name")
     for name, help_text in (
         ("demo", "start the web pages with made-up data"),
         ("serve", "start the web pages on your own database"),
@@ -308,6 +337,10 @@ def _build_parser() -> argparse.ArgumentParser:
         web.add_argument(
             "--https", action="store_true", default=bool(os.environ.get("LEDGERMATCH_HTTPS")),
             help="the pages stand behind HTTPS, so send the cookie only there",
+        )  # fmt: skip
+        web.add_argument(
+            "--proxy", default=os.environ.get("LEDGERMATCH_PROXY", ""),
+            help="address of the proxy whose X-Forwarded-For header is believed",
         )  # fmt: skip
         if name == "demo":
             web.add_argument("--minutes", type=int, default=60, help="start over this often")
@@ -331,10 +364,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "init":
             database.upgrade()
             with database.writing() as conn:
-                users.add_first_approver(conn, args.approver)
-            print(f"Ready. {args.approver} is the first approver")
+                users.add_first_administrator(conn, args.administrator)
+            print(f"Ready. {args.administrator} is the first administrator")
             return 0
         settings = load_settings(args.settings)
+        if args.command == "match":
+            match(database, args, settings)
+            return 0
         with database.writing() as conn:
             args.run(conn, users.get_actor(conn, args.user), args, settings)
         return 0

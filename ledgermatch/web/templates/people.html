@@ -4,17 +4,19 @@
 {% block body %}
 <main id="main" class="page">
 <h1>People</h1>
-{% if done %}<p class="done" role="status"><b>{{ "Added." if done == "added" else "The password is changed." }}</b></p>{% endif %}
 <table class="sheet inv"><thead><tr><th class="w">Role</th><th class="st">May do</th></tr></thead><tbody>
 <tr><td class="w"><b>Viewer</b></td><td class="st">Reads everything, changes nothing</td></tr>
 <tr><td class="w"><b>Preparer</b></td><td class="st">Imports files, runs the matching, puts matches forward, rejects</td></tr>
-<tr><td class="w"><b>Approver</b></td><td class="st">Also accepts, undoes, locks months and adds people. Never accepts their own proposal above {{ "{:,}".format(limit) }}</td></tr></tbody></table>
-{% if visitor.can_approve %}
+<tr><td class="w"><b>Approver</b></td><td class="st">Also accepts, undoes, locks months and reopens them with a second approver. Never accepts what they put forward themselves</td></tr>
+<tr><td class="w"><b>Administrator</b></td><td class="st">Adds people and resets passwords. Decides about no match and no month</td></tr></tbody></table>
+{% if visitor.can_manage %}
 <h2>Who is here</h2><ul class="trail">{% for p in everybody %}<li><b>{{ p.name }}</b> {{ p.role.value }}</li>{% endfor %}</ul>
 <h2>Add a person</h2>
-<form method="post" action="/people" class="stack">{{ token(visitor) }}<label>Name<input name="name" required maxlength="100" autocomplete="off"></label><label>Role<select name="role"><option value="viewer">Viewer</option><option value="preparer">Preparer</option><option value="approver">Approver</option></select></label><label>First password, at least 10 characters<input name="password" type="password" minlength="10" maxlength="200" required autocomplete="new-password"></label><button class="btn go">Add the person</button></form>
+<form method="post" action="/people" class="stack">{{ token(visitor) }}<label>Name<input name="name" required maxlength="100" autocomplete="off"></label><label>Role<select name="role"><option value="viewer">Viewer</option><option value="preparer">Preparer</option><option value="approver">Approver</option><option value="administrator">Administrator</option></select></label><p class="soft">You get a link with which the person chooses a password.</p><button class="btn go">Add the person</button></form>
+<h2>Reset a password</h2>
+<form method="post" action="/people/reset" class="stack">{{ token(visitor) }}<label>Whose<select name="name">{% for p in everybody %}<option>{{ p.name }}</option>{% endfor %}</select></label><p class="soft">The old password and all sessions end now. You get a link for the person.</p><button class="btn">Reset it</button></form>
 {% endif %}
-<h2>Change a password</h2>
-<form method="post" action="/people/password" class="stack">{{ token(visitor) }}{% if visitor.can_approve %}<label>Whose<select name="name">{% for p in everybody %}<option{% if p.name == visitor.actor.name %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>{% endif %}<label>New password, at least 10 characters<input name="password" type="password" minlength="10" maxlength="200" required autocomplete="new-password"></label><p class="soft">Everybody who is signed in with it has to sign in again.</p><button class="btn">Change it</button></form>
+<h2>Change your password</h2>
+<form method="post" action="/people/password" class="stack">{{ token(visitor) }}<label>Old password<input name="old" type="password" maxlength="200" required autocomplete="current-password"></label><label>New password, at least 10 characters<input name="password" type="password" minlength="10" maxlength="200" required autocomplete="new-password"></label><p class="soft">Everybody who is signed in with it has to sign in again.</p><button class="btn">Change it</button></form>
 </main>
 {% endblock %}

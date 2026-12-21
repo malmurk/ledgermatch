@@ -63,6 +63,11 @@ def figure_html(amount: Money) -> Markup:
     return narrow_marks(figure(amount))
 
 
+def minor_html(minor: int, currency: str) -> Markup:
+    """An amount straight from the database. Example: 100000 of JPY is "100,000"."""
+    return figure_html(Money.from_minor(minor, currency))
+
+
 def _sign(minus: str, digits: str, currency: str) -> str:
     return f"{minus}{_SIGNS.get(currency, currency + ' ')}{digits}"
 

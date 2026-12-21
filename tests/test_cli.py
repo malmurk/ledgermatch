@@ -29,8 +29,11 @@ def test_a_whole_month_on_the_command_line(
         assert code == expect, said.err
         return said.out + said.err
 
-    run("init", "Ana")
-    run("add-user", "Vic", "viewer")
+    run("init", "Kim")
+    run("add-user", "Ana", "approver", user="Kim")
+    run("add-user", "Bo", "approver", user="Kim")
+    run("add-user", "Vic", "viewer", user="Kim")
+    assert "/set-password?link=" in run("reset-password", "Vic", user="Kim")
     run("add-account", "Main", "DE00 1234 0000 5678", "EUR")
     assert "4 new invoices" in run("import-invoices", SAMPLES / "invoices.csv")
     assert "4 new lines" in run("import-statement", "Main", SAMPLES / "statement.xml")
@@ -39,7 +42,7 @@ def test_a_whole_month_on_the_command_line(
     assert "2 new lines" in run(
         "import-statement", "Main", SAMPLES / "statement.csv", "--profile", "bank"
     )
-    assert "4 lines matched automatically" in run("match", "Main")
+    assert "4 lines matched automatically" in run("match", "Main", user="Bo")
     assert "Unknown Person is not a customer" in run("exceptions", "Main")
     assert "balances" in run("check")
     pdf, xlsx = tmp_path / "r.pdf", tmp_path / "r.xlsx"
@@ -50,6 +53,10 @@ def test_a_whole_month_on_the_command_line(
     assert "no user" in run("match", "Main", user="Eve", expect=1)
     run("lock", "2026-11")
     assert "locked" in run("undo", "1", "mistake", expect=1)
+    run("ask-to-reopen", "2026-11", "a late statement")
+    assert "Another approver" in run("reopen", "2026-11", expect=1)
+    assert "is open again" in run("reopen", "2026-11", user="Bo")
+    assert "balances" in run("check")
 
 
 def test_migrations_and_table_definitions_agree(database: Database) -> None:
@@ -60,8 +67,8 @@ def test_migrations_and_table_definitions_agree(database: Database) -> None:
 def test_settings_file(tmp_path: Path) -> None:
     settings = load_settings(ROOT / "ledgermatch.example.toml")
     assert settings.matching.fee_schedules[0].company == "Paylane"
-    assert load_settings(tmp_path / "none.toml").approval_limit == 1000
+    assert load_settings(tmp_path / "none.toml").max_rows == 50_000
     wrong = tmp_path / "wrong.toml"
-    wrong.write_text("aproval_limit = 5")
-    with pytest.raises(InvalidRequest, match="aproval_limit"):
+    wrong.write_text("max_row = 5")
+    with pytest.raises(InvalidRequest, match="max_row"):
         load_settings(wrong)

@@ -13,13 +13,13 @@ from starlette.responses import Response
 from ledgermatch.domain.audit import AuditRecord
 from ledgermatch.domain.errors import InvalidRequest, NotFound
 from ledgermatch.domain.money import Money, total
-from ledgermatch.domain.month_end import Month
+from ledgermatch.domain.month_end import Month, MonthEndReport
 from ledgermatch.domain.records import Invoice
 from ledgermatch.exports.pdf import report_to_pdf
 from ledgermatch.exports.xlsx import report_to_xlsx
-from ledgermatch.services import audit_log, ledger, lists, month_end
+from ledgermatch.services import audit_log, ledger, lists, month_end, proof
 from ledgermatch.services.lists import LineItem
-from ledgermatch.web.pages_review import day_for_locked, done_match, own_above_limit, sheets_for
+from ledgermatch.web.pages_review import day_for_locked, done_match, is_own, sheets_for
 from ledgermatch.web.site import (
     CheckedForm,
     PageNumber,
@@ -87,7 +87,7 @@ def bank_lines(
     return page(
         request, "lines.html", show=show, q=q, items=found.items, opened=opened, sheets=sheets,
         pages=Pages(page_number, found.total), done=said, ran=counts, books={i.line.id: books_side(i, invoices) for i in found.items},
-        open_day=open_day, blocked=bool(sheets) and own_above_limit(request, sheets[0].match),
+        open_day=open_day, blocked=bool(sheets) and is_own(request, sheets[0].match),
     )  # fmt: skip
 
 
@@ -142,14 +142,37 @@ def month_report(request: Request, month: str = "", locked: int = 0) -> Response
             return page(request, "month.html", report=None, months=[], locked=0)
         wanted = Month.parse(month) if month else months[0]
         report = month_end.build_report(conn, actor, account, wanted)
+        latest = month_end.latest_lock(conn)
+        earlier = month_end.earlier_closings(conn, actor, wanted)
+        refusal = month_end.why_not_lock(conn, wanted)
+    can_reopen = latest is not None and latest.month == str(wanted)
     return page(
         request, "month.html", report=report, months=months, problems=report.problems(),
-        rows=report.rows(), most=_LONGEST_REPORT, locked=locked,
+        rows=report.rows(), most=_LONGEST_REPORT, locked=locked, refusal=refusal, earlier=earlier,
+        lock=latest if can_reopen else None,
     )  # fmt: skip
 
 
 @router.get("/month/{month}/report.{kind}")
 def download(request: Request, month: str, kind: str) -> Response:
+    wanted = Month.parse(month)
+    with reading(request) as conn:
+        report = month_end.build_report(
+            conn, visitor_of(request).actor, account_of(request), wanted
+        )
+    return _as_file(report, kind, f"ledgermatch-{wanted}")
+
+
+@router.get("/month/{month}/closed/{lock_id}/report.{kind}")
+def download_closed(request: Request, month: str, lock_id: int, kind: str) -> Response:
+    """The report of a month that was closed and opened again, as it was when it was closed."""
+    actor, wanted = visitor_of(request).actor, Month.parse(month)
+    with reading(request) as conn:
+        report = month_end.closed_report(conn, actor, wanted, lock_id, account_of(request))
+    return _as_file(report, kind, f"ledgermatch-{wanted}-closed-{lock_id}")
+
+
+def _as_file(report: MonthEndReport, kind: str, name: str) -> Response:
     makers = {
         "pdf": (report_to_pdf, "application/pdf"),
         "xlsx": (
@@ -159,14 +182,9 @@ def download(request: Request, month: str, kind: str) -> Response:
     }
     if kind not in makers:
         raise NotFound("The report comes as pdf or xlsx")
-    wanted = Month.parse(month)
-    with reading(request) as conn:
-        report = month_end.build_report(
-            conn, visitor_of(request).actor, account_of(request), wanted
-        )
     make, media_type = makers[kind]
-    name = f'attachment; filename="ledgermatch-{wanted}.{kind}"'
-    return Response(make(report), media_type=media_type, headers={"Content-Disposition": name})
+    headers = {"Content-Disposition": f'attachment; filename="{name}.{kind}"'}
+    return Response(make(report), media_type=media_type, headers=headers)
 
 
 @router.get("/month/{month}/lock")
@@ -178,11 +196,13 @@ def lock_form(request: Request, month: str) -> Response:
             month_end.build_report(conn, visitor.actor, name, wanted)
             for name, _ in visitor.accounts
         ]
-        locked = ledger.locked_through(conn)
-    already = locked is not None and wanted.last_day <= locked
+        refusal = month_end.why_not_lock(conn, wanted)
+        missing = month_end.missing_statements(conn, wanted)
+    waiting = sum(len(report.unmatched_items) for report in reports)
     return page(
-        request, "lock.html", month=wanted, reports=reports, already=already, locked_through=locked
-    )
+        request, "lock.html", month=wanted, reports=reports, refusal=refusal, missing=missing,
+        waiting=waiting,
+    )  # fmt: skip
 
 
 @router.post("/month/{month}/lock")
@@ -195,6 +215,34 @@ def lock(request: Request, month: str, form: CheckedForm) -> Response:
     return go(f"/month?month={wanted}&locked=1")
 
 
+@router.get("/month/{month}/reopen")
+def reopen_form(request: Request, month: str) -> Response:
+    wanted = Month.parse(month)
+    with reading(request) as conn:
+        lock = month_end.latest_lock(conn)
+    if lock is None or lock.month != str(wanted):
+        raise InvalidRequest("Only the latest locked month can be reopened")
+    return page(request, "reopen.html", month=wanted, lock=lock)
+
+
+@router.post("/month/{month}/reopen")
+def ask_to_reopen(request: Request, month: str, form: CheckedForm) -> Response:
+    """The first approver asks, with a reason. The month stays locked."""
+    actor, wanted = visitor_of(request).actor, Month.parse(month)
+    with writing(request) as conn:
+        month_end.ask_to_reopen(conn, actor, wanted, text(form, "reason"))
+    return go(f"/month/{wanted}/reopen")
+
+
+@router.post("/month/{month}/reopen/confirm")
+def confirm_reopening(request: Request, month: str) -> Response:
+    """A second approver confirms. Only now the month is open again."""
+    wanted = Month.parse(month)
+    with writing(request) as conn:
+        month_end.reopen_month(conn, visitor_of(request).actor, wanted)
+    return go(f"/month?month={wanted}")
+
+
 # History
 
 
@@ -204,12 +252,12 @@ def history(request: Request, page_number: PageNumber = 1, check: int = 0) -> Re
     with reading(request) as conn:
         records = audit_log.read(conn, actor, limit=ROWS, offset=_offset(page_number))
         newest = audit_log.read(conn, actor, limit=1)
-        proof = ledger.check_ledger(conn, actor) if check else None
-        broken = audit_log.verify(conn, actor) if check else None
+        totals = ledger.check_ledger(conn, actor) if check else None
+        differs = proof.check_against_audit(conn, actor) if check else []
     pages = Pages(page_number, newest[0].seq if newest else 0)
     return page(
         request, "history.html", records=[(r, changes(r)) for r in records], pages=pages,
-        proof=proof, broken=broken,
+        proof=totals, problems=[*totals.problems, *differs] if totals else [],
     )  # fmt: skip
 
 
@@ -227,7 +275,8 @@ def changes(record: AuditRecord) -> list[tuple[str, str, str]]:
             return {name: ", ".join(str(x) for x in facts)}
         return {name: "" if facts is None else str(facts)}
 
-    before, after = flat(dict(record.before)), flat(dict(record.after))
+    after_without_seal = {k: v for k, v in record.after.items() if k != "sealed"}  # for the check
+    before, after = flat(dict(record.before)), flat(after_without_seal)
     if "rule" in after:
         after["rule"] = rule_title(after["rule"])
     after = {k: v.replace("_", " ") if k == "parts" else v for k, v in after.items()}

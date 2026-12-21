@@ -14,15 +14,23 @@ from ledgermatch.domain.journal import (
     entry_for_invoice,
     entry_for_opening,
 )
-from ledgermatch.domain.money import Money
+from ledgermatch.domain.money import Money, check_size
+from ledgermatch.domain.month_end import check_day
 from ledgermatch.domain.records import Account
 from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.domain.statement import Statement, check_adds_up, fingerprints
+from ledgermatch.domain.text import reference_key
 from ledgermatch.importers.csv_statement import ColumnProfile
 from ledgermatch.importers.invoices import NewInvoice
-from ledgermatch.services import audit_log
+from ledgermatch.services import audit_log, proof
 from ledgermatch.services.audit_log import Event, now
-from ledgermatch.services.ledger import NewEntry, add_entries, balance_minor
+from ledgermatch.services.ledger import (
+    NewEntry,
+    add_entries,
+    balance_minor,
+    first_open_day,
+    locked_through,
+)
 from ledgermatch.tables import bank_accounts, bank_lines, column_profiles, invoices, statements
 
 
@@ -42,6 +50,8 @@ def add_bank_account(
     identifier = identifier.replace(" ", "").upper()
     if not name.strip() or not identifier:
         raise InvalidRequest("A bank account needs a name and an IBAN or number")
+    if not (name + identifier).isprintable():
+        raise InvalidRequest("The name or the number holds a control character")
     try:
         Money.zero(currency)
     except ValueError as error:
@@ -117,6 +127,9 @@ def import_statement(
     actor.must_be_allowed_to(Permission.IMPORT)
     account = find_bank_account(conn, account_name)
     _check_belongs_to(statement, account)
+    check_size(statement.opening, statement.closing, *(line.amount for line in statement.lines))
+    for day in (statement.first_day, statement.last_day, *(x.booked_on for x in statement.lines)):
+        check_day(day)
     check_adds_up(statement)
     is_first = _check_opening(conn, account, statement)
 
@@ -132,6 +145,7 @@ def import_statement(
     new = [(m, line) for m, line in zip(marks, statement.lines, strict=True) if m not in known]
     result = ImportResult(new=len(new), already_there=len(marks) - len(new))
     if not new and not is_first:
+        _check_closing(conn, account, statement)
         return result
 
     statement_id = conn.execute(
@@ -173,7 +187,7 @@ def import_statement(
             NewEntry(entry_for_bank_line(line.amount), line.booked_on, account.id)
             for _, line in new
         ]
-    add_entries(conn, actor.name, entries)
+    ledger_seal = add_entries(conn, actor.name, entries)
     _check_closing(conn, account, statement)
     facts = {
         "file": source,
@@ -183,10 +197,12 @@ def import_statement(
         "closing": str(statement.closing),
         "new_lines": result.new,
         "already_there": result.already_there,
+        "sealed": {**ledger_seal},
     }
-    audit_log.record(
-        conn, actor.name, [Event("import statement", f"statement {statement_id}", {}, facts)]
-    )
+    subject = f"statement {statement_id}"
+    lines_seal = {"sealed": proof.statement_seal(conn, statement_id)}
+    events = [Event("import statement", subject, {}, facts), Event("seal", subject, {}, lines_seal)]
+    audit_log.record(conn, actor.name, events)
     return result
 
 
@@ -256,10 +272,15 @@ def import_invoices(
 ) -> ImportResult:
     """Store invoices that are not stored yet. The same number with other content is refused."""
     actor.must_be_allowed_to(Permission.IMPORT)
-    stored = {row.number: row for row in conn.execute(select(invoices))}
+    stored = {reference_key(row.number): row for row in conn.execute(select(invoices))}
     fresh: dict[str, NewInvoice] = {}
     for invoice in new:
-        old = stored.get(invoice.number)
+        check_size(invoice.amount)
+        check_day(invoice.issued_on)
+        key = reference_key(invoice.number)
+        old = stored.get(key)
+        if old is not None and old.number != invoice.number:
+            raise ImportRefused(f"{invoice.number} is stored already, written as {old.number}")
         same_as_old = old is not None and (
             (old.customer, old.issued_on, old.currency, old.total_minor)
             == (
@@ -271,15 +292,18 @@ def import_invoices(
         )
         if old is not None and not same_as_old:
             raise ImportRefused(f"{invoice.number} is stored already with other details")
-        if fresh.get(invoice.number, invoice) != invoice:
+        if fresh.get(key, invoice) != invoice:
             raise ImportRefused(f"{invoice.number} is in the file twice with different details")
         if old is None:
-            fresh[invoice.number] = invoice
+            fresh[key] = invoice
     result = ImportResult(new=len(fresh), already_there=len(new) - len(fresh))
     if not fresh:
         return result
+    before = proof.newest_line_id(conn)
     rows = [
         {
+            "imported_by": actor.name,
+            "lines_before": before,
             "number": i.number,
             "customer": i.customer,
             "issued_on": i.issued_on,
@@ -292,13 +316,23 @@ def import_invoices(
     ]
     returning_ids = insert(invoices).returning(invoices.c.id, sort_by_parameter_order=True)
     ids = conn.execute(returning_ids, rows).scalars().all()
+    # An invoice that arrives after the lock keeps its date and is booked on the first open day.
+    locked = locked_through(conn)
     entries = [
-        NewEntry(entry_for_invoice(invoice_id, invoice.amount), invoice.issued_on)
+        NewEntry(
+            entry_for_invoice(invoice_id, invoice.amount), first_open_day(locked, invoice.issued_on)
+        )
         for invoice_id, invoice in zip(ids, fresh.values(), strict=True)
     ]
-    add_entries(conn, actor.name, entries)
-    facts = {"file": source, "new": result.new, "already_there": result.already_there}
-    audit_log.record(
-        conn, actor.name, [Event("import invoices", f"file {source}"[:100], {}, facts)]
-    )
+    seal = add_entries(conn, actor.name, entries)
+    facts = {
+        "file": source,
+        "new": result.new,
+        "already_there": result.already_there,
+        "sealed": seal,
+    }
+    subject = f"file {source}"[:100]
+    own_seal = {"sealed": proof.invoice_seal(conn, min(ids), max(ids))}
+    events = [Event("import invoices", subject, {}, facts), Event("seal", subject, {}, own_seal)]
+    audit_log.record(conn, actor.name, events)
     return result

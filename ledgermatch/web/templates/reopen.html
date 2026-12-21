@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_parts.html" import token %}
+{% block title %}Reopen a month{% endblock %}
+{% block body %}
+{% set words = "{:%B %Y}".format(month.last_day) %}
+<main id="main" class="page">
+<h1>Reopen {{ words }}?</h1>
+<p class="lead">{{ lock.locked_by }} locked it, {{ lock.locked_at|moment }}. Two approvers are needed: one asks with a reason, another one confirms. Both steps stay in the history, and the closed report is kept as it was.</p>
+{% if not visitor.can_approve %}<p class="reason">Only an approver can do this.</p>
+{% elif not lock.asked_by %}
+<form method="post" action="/month/{{ month }}/reopen" class="stack">{{ token(visitor) }}<label>Why must it be reopened?<input name="reason" required maxlength="500" autocomplete="off"></label>
+<div class="act"><button class="btn go">Ask another approver</button><a class="btn" href="/month?month={{ month }}">Leave it locked</a></div></form>
+{% else %}
+<p class="reason"><b>{{ lock.asked_by }} asks:</b> {{ lock.reason }}</p>
+{% if lock.asked_by == visitor.actor.name %}<p>It stays locked until another approver confirms.</p><p><a class="btn" href="/month?month={{ month }}">Back to the report</a></p>
+{% else %}<form method="post" action="/month/{{ month }}/reopen/confirm">{{ token(visitor) }}<div class="act"><button class="btn danger">Reopen {{ words }}</button><a class="btn" href="/month?month={{ month }}">Leave it locked</a></div></form>{% endif %}
+{% endif %}
+</main>
+{% endblock %}

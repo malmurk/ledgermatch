@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import Connection, Row, desc, insert, select, update
 
@@ -16,6 +16,11 @@ from ledgermatch.tables import audit_head, audit_records
 def now() -> str:
     """The current time in UTC as text."""
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def today() -> date:
+    """The current day in UTC."""
+    return datetime.now(UTC).date()
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,12 +66,18 @@ def _to_record(row: Row[tuple[object, ...]]) -> AuditRecord:
     return AuditRecord(**row._mapping)
 
 
-def verify(conn: Connection, actor: Actor) -> str | None:
-    """Check the whole chain. Returns None if it is intact, or the first problem found."""
-    actor.must_be_allowed_to(Permission.READ)
+def read_all(conn: Connection) -> tuple[list[AuditRecord], str | None]:
+    """Every record from the first on, and the first break in the chain or None."""
     rows = conn.execute(select(audit_records).order_by(audit_records.c.seq))
+    records = [_to_record(row) for row in rows]
     head = conn.execute(select(audit_head)).one()
-    return find_first_break((_to_record(r) for r in rows), head.last_seq, head.last_hash)
+    return records, find_first_break(records, head.last_seq, head.last_hash)
+
+
+def verify(conn: Connection, actor: Actor) -> str | None:
+    """Check the chain alone. Returns None if it is intact, or the first problem found."""
+    actor.must_be_allowed_to(Permission.READ)
+    return read_all(conn)[1]
 
 
 def read(

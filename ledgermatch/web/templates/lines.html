@@ -36,7 +36,7 @@
 {% endfor %}
 </div>
 </div>
-{% if item.status == "review" and sheets|length == 1 %}{{ decide(visitor, sheets[0], line.id, here ~ "&page=" ~ pages.page, blocked, open_day, site.settings.approval_limit|string ~ " " ~ visitor.currency) }}
+{% if item.status == "review" and sheets|length == 1 %}{{ decide(visitor, sheets[0], line.id, here ~ "&page=" ~ pages.page, blocked, open_day) }}
 {% elif item.status == "review" %}<div class="act"><a class="btn go" href="/review/{{ line.id }}">Choose the answer</a></div>
 {% elif item.status == "matched" %}<div class="act"><a class="btn" href="/matches/{{ item.matches[0].id }}">History of this match{{ ", undo" if visitor.can_approve }}</a></div>
 {% elif visitor.can_prepare %}<div class="act"><a class="btn go" href="/lines/{{ line.id }}/match" data-key="c">Match by hand<kbd>C</kbd></a></div>{% endif %}

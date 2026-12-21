@@ -60,6 +60,15 @@ attempts = Table(
     Index("ix_attempts_key", "key", "at"),
 )
 
+# A link with which a person chooses a password. Only its hash is stored, and it works once.
+password_links = Table(
+    "password_links",
+    metadata,
+    Column("token_hash", String(64), primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False, index=True),
+    Column("expires_at", String(32), nullable=False),
+)
+
 # A file between "show me what is in it" and "import it".
 uploads = Table(
     "uploads",
@@ -153,6 +162,9 @@ invoices = Table(
     Column("total_minor", BigInteger, nullable=False),
     Column("open_minor", BigInteger, nullable=False),
     Column("payout_batch", String(64), nullable=False, server_default=""),
+    Column("imported_by", String(100), nullable=False, server_default=""),
+    # The newest bank line at the time of the import. A line up to this one was there first.
+    Column("lines_before", Integer, nullable=False, server_default="0"),
     CheckConstraint("open_minor >= 0 AND open_minor <= total_minor", name="open_in_range"),
     Index("ix_invoices_by_day", "issued_on", "id"),
     Index("ix_invoices_customer", "customer", "open_minor"),
@@ -200,14 +212,20 @@ postings = Table(
     Column("invoice_id", ForeignKey("invoices.id"), index=True),
 )
 
+# Locks, also those that were taken back. `report` holds the numbers as they were closed.
 period_locks = Table(
     "period_locks",
     metadata,
     Column("id", Integer, primary_key=True),
-    Column("month", String(7), nullable=False, unique=True),
+    Column("month", String(7), nullable=False),
     Column("last_day", Date, nullable=False),
     Column("locked_by", String(100), nullable=False),
     Column("locked_at", String(32), nullable=False),
+    Column("report", JSON),
+    Column("asked_by", String(100)),
+    Column("reason", Text),
+    Column("reopened_by", String(100)),
+    Column("reopened_at", String(32)),
 )
 
 audit_records = Table(
@@ -231,6 +249,7 @@ audit_head = Table(
     Column("id", Integer, primary_key=True, autoincrement=False),
     Column("last_seq", Integer, nullable=False),
     Column("last_hash", String(64), nullable=False),
+    Column("last_entry", Integer, nullable=False, server_default="0"),  # sealed up to here
 )
 
 APPEND_ONLY = ("journal_entries", "postings", "audit_records")

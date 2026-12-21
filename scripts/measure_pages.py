@@ -25,6 +25,7 @@ from ledgermatch.bench.generator import CURRENCY, generate
 from ledgermatch.bench.run import SETTINGS
 from ledgermatch.database import Database
 from ledgermatch.domain.money import Money, total
+from ledgermatch.domain.roles import Role
 from ledgermatch.domain.statement import Statement
 from ledgermatch.services import imports, lists, matching, sign_in, users
 from ledgermatch.settings import Settings
@@ -45,13 +46,15 @@ def fill(database: Database) -> dict[str, str]:
     closing = opening + total((line.amount for line in lines), CURRENCY)
     days = (lines[0].booked_on, lines[-1].booked_on)
     with database.writing() as conn:
-        actor = users.add_first_approver(conn, "Ana")
-        sign_in.set_password(conn, actor, "Ana", PASSWORD)
+        kim = users.add_first_administrator(conn, "Kim")
+        actor = users.add_user(conn, kim, "Ana", Role.APPROVER)
+        pat = users.add_user(conn, kim, "Pat", Role.PREPARER)
+        sign_in.set_password(conn, actor, PASSWORD)
         imports.add_bank_account(conn, actor, "Main", "BENCH1", CURRENCY)
-        imports.import_invoices(conn, actor, month.invoices, "generated")
+        imports.import_invoices(conn, pat, month.invoices, "generated")
         statement = Statement("", *days, opening, closing, lines)
         imports.import_statement(conn, actor, "Main", statement, "generated")
-        matching.run_matching(conn, actor, "Main", SETTINGS)
+    matching.run_matching(database, actor, "Main", SETTINGS)
     with database.reading() as conn:
         middle = lists.list_lines(conn, actor, "Main", lists.REVIEW, limit=1, offset=700).items[0]
     return {

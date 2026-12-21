@@ -18,6 +18,23 @@ _LEGAL_FORMS = {
 }  # fmt: skip
 
 
+LONGEST_NAME = 255
+LONGEST_TEXT = 1_000
+_CUT = " [...]"
+
+
+def clean_text(text: str, longest: int) -> str:
+    """One line of printable text. What is too long is cut, and the end says so.
+
+    Example: "till\\x07 5 Nov" becomes "till 5 Nov". A text without any limit would let one
+    bank line slow down every matching run.
+    """
+    printable = "".join(c if c.isprintable() else " " for c in text[: longest * 4])
+    single = " ".join(printable.split())
+    is_cut = len(single) > longest or len(text) > longest * 4
+    return single[: longest - len(_CUT)] + _CUT if is_cut else single
+
+
 def plain(text: str) -> str:
     """Upper case without accents. Example: "Café Zürich" becomes "CAFE ZURICH"."""
     upper = text.upper().translate(_NO_ACCENT_FORM)
@@ -36,14 +53,14 @@ def possible_references(text: str) -> list[str]:
     Example: "paid INV 20451" gives "INV20451", "20451", "PAIDINV20451".
     """
     words = _WORD.findall(plain(text))
-    found: list[str] = []
+    found: dict[str, None] = {}  # keeps the order, and looks up fast
     for start in range(len(words)):
         for length in (1, 2, 3):
             joined = "".join(words[start : start + length])
             has_digit = any(c.isdigit() for c in joined)
-            if start + length <= len(words) and has_digit and joined not in found:
-                found.append(joined)
-    return found
+            if start + length <= len(words) and has_digit:
+                found[joined] = None
+    return list(found)
 
 
 class Typo(StrEnum):

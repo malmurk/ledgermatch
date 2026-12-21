@@ -1,5 +1,5 @@
 Command: ledgermatch bench
-Date: 2026-12-21. Machine: Windows 11, Python 3.14.7, SQLite file on a local disk.
+Date: 2026-12-22. Machine: Windows 11, Python 3.14.7, SQLite file on a local disk.
 
 GENERATED SET: seed 7, 10,000 bank lines, 10,000 invoices
   kind of line                        right    WRONG  offered    other     none
@@ -25,9 +25,9 @@ GENERATED SET: seed 7, 10,000 bank lines, 10,000 invoices
   wrong automatic matches:          0  (target 0)
   sent to a person:             1,423  (true answer offered: 1,225)
   exceptions with a reason:       904
-  time, matching only:                         0.51 s
+  time, matching only:                         0.46 s
   time, import + match + post in SQLite, five runs  (target under 10 s):
-      median 3.39 s, worst 3.62 s
+      median 6.63 s, worst 7.28 s
 
 HELD-OUT SET: 54 bank lines, written before the rules, never tuned on
   matched automatically:           26 of 54 (48.1%)

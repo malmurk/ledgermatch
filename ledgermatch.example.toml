@@ -1,5 +1,5 @@
 # Copy to ledgermatch.toml and change what you need. These are the defaults.
-approval_limit = "1000"
+max_rows = 50000
 
 [matching]
 tolerance = "0.50"

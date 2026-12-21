@@ -5,21 +5,24 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import load_workbook
 
-from ledgermatch.domain.errors import ImportRefused
+from ledgermatch.domain.errors import ImportRefused, InvalidRequest
 from ledgermatch.domain.money import Money
+from ledgermatch.domain.month_end import check_day
 from ledgermatch.domain.text import reference_key
-from ledgermatch.importers.csv_statement import decode
+from ledgermatch.importers.csv_statement import decode, limited
 
 REQUIRED = ("number", "customer", "issued_on", "amount", "currency")
 OPTIONAL = ("payout_batch",)
-_MAX_UNPACKED_BYTES = 200_000_000
+_MAX_UNPACKED_BYTES = 100_000_000
+_TAGS_PER_ROW = 120  # a cell is two tags with a start and an end, so this is 30 cells
+_MAX_COLUMNS = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +38,8 @@ def read_invoices(data: bytes, filename: str, *, max_rows: int) -> list[NewInvoi
     """Read an invoice list. The columns are number, customer, issued_on, amount, currency
     and, if wanted, payout_batch. Dates look like 2026-11-03 and amounts like 1234.50.
     """
-    rows = _xlsx_rows(data) if filename.lower().endswith(".xlsx") else _csv_rows(data)
+    is_xlsx = filename.lower().endswith(".xlsx")
+    rows = limited(_xlsx_rows(data, max_rows) if is_xlsx else _csv_rows(data), max_rows)
     header = [str(cell or "").strip().lower() for cell in next(rows, ())]
     missing = [name for name in REQUIRED if name not in header]
     if missing:
@@ -44,11 +48,9 @@ def read_invoices(data: bytes, filename: str, *, max_rows: int) -> list[NewInvoi
     for number, row in enumerate(rows, start=2):
         if not any(cell not in (None, "") for cell in row):
             continue
-        if len(result) >= max_rows:
-            raise ImportRefused(f"The file has more than {max_rows:,} rows")
         try:
             result.append(_read_row(dict(zip(header, row, strict=False))))
-        except (ValueError, InvalidOperation) as error:
+        except (ValueError, InvalidOperation, InvalidRequest) as error:
             raise ImportRefused(f"Row {number}: {error or 'the amount is not a number'}") from None
     return result
 
@@ -57,17 +59,31 @@ def _csv_rows(data: bytes) -> Iterator[Sequence[object]]:
     return iter(csv.reader(io.StringIO(decode(data, "utf-8-sig"))))
 
 
-def _xlsx_rows(data: bytes) -> Iterator[Sequence[object]]:
+def _xlsx_rows(data: bytes, max_rows: int) -> Iterator[Sequence[object]]:
     """Rows of the first sheet. The size is checked first, because a small zip can unpack huge."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             if sum(item.file_size for item in archive.infolist()) > _MAX_UNPACKED_BYTES:
                 raise ImportRefused("The workbook is too large when unpacked")
+            _check_tags(archive, 100_000 + _TAGS_PER_ROW * max_rows)
         workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except (zipfile.BadZipFile, KeyError, ValueError):
         raise ImportRefused("The file is not a readable XLSX workbook") from None
-    rows: Iterable[Sequence[object]] = workbook.worksheets[0].iter_rows(values_only=True)
-    return iter(rows)
+    # One row more than allowed, so that `limited` notices it. Without these limits one cell in
+    # the last row makes openpyxl produce a million empty rows.
+    sheet = workbook.worksheets[0]
+    return iter(sheet.iter_rows(values_only=True, max_row=max_rows + 2, max_col=_MAX_COLUMNS))
+
+
+def _check_tags(archive: zipfile.ZipFile, most: int) -> None:
+    """Count the tags in the workbook. Reading takes as long as there are tags, used or not."""
+    tags = 0
+    for item in archive.infolist():
+        with archive.open(item) as file:
+            while part := file.read(1_000_000):
+                tags += part.count(b"<")
+                if tags > most:
+                    raise ImportRefused("The workbook has too many cells. Keep one plain table")
 
 
 def _read_row(row: dict[str, object]) -> NewInvoice:
@@ -77,6 +93,8 @@ def _read_row(row: dict[str, object]) -> NewInvoice:
 
     if not reference_key(text("number")) or not text("customer"):
         raise ValueError("the number or the customer is empty")
+    if not all(text(name).isprintable() for name in ("number", "customer", "payout_batch")):
+        raise ValueError("the number, customer or payout batch holds a control character")
     if len(text("number")) > 64 or len(text("customer")) > 255 or len(text("payout_batch")) > 64:
         raise ValueError("the number, customer or payout batch is too long")
     amount = Money(_exact(row.get("amount")), text("currency").upper())
@@ -85,7 +103,7 @@ def _read_row(row: dict[str, object]) -> NewInvoice:
     return NewInvoice(
         number=text("number"),
         customer=text("customer"),
-        issued_on=_day(row.get("issued_on")),
+        issued_on=check_day(_day(row.get("issued_on"))),
         amount=amount,
         payout_batch=text("payout_batch"),
     )

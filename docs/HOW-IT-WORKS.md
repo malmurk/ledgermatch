@@ -97,7 +97,7 @@ column_profiles        |                              |                     |
                                  +--< postings >--------------------+
 
 period_locks     audit_records     audit_head (one row)
-users --< sessions, uploads         attempts
+users --< sessions, uploads, password_links         attempts
 ```
 
 `--<` means one to many. Every table has a number as primary key.
@@ -113,7 +113,8 @@ users --< sessions, uploads         attempts
 | match_parts | where the money goes: account, amount, invoice | |
 | journal_entries | one ledger entry | reverses_id is unique: an entry is reversed once at most |
 | postings | one side of an entry; debit is positive, credit is negative | |
-| period_locks | one locked month | month is unique |
+| period_locks | one locked month with its report, and who asked to open it again and who did | |
+| password_links | the hash of a link to choose a password, and when it ends | the hash is unique |
 | audit_records | one decision, with its hash | previous_hash is unique: the chain cannot fork |
 | sessions | one signed-in browser: the hash of its cookie and when it ends | the hash is unique |
 | uploads | a file between choosing it and importing it | belongs to one user |
@@ -126,26 +127,35 @@ A match goes from `suggested` (by a rule) to `proposed` (by a person) to `posted
 the lists fast. `check_ledger` compares them with the ledger, and the tests run that check after
 every step.
 
-## Why append-only
+## Why append-only, and what a change past the program looks like
 
-`journal_entries`, `postings` and `audit_records` are only ever added to. An undo adds the mirror
-image of the entry. Reasons:
+The program only ever adds to `journal_entries`, `postings` and `audit_records`. An undo adds the
+mirror image of the entry. So the past can be explained: "matched on 3 November, undone on
+5 November by Ana". Triggers in the database refuse UPDATE and DELETE on these tables, and in SQLite
+also INSERT OR REPLACE.
 
-- The past can be explained: "matched on 3 November, undone on 5 November by Ana".
-- A report for a closed month gives the same numbers next year.
-- A mistake in the program can add a wrong entry, but it cannot destroy a right one.
+Triggers do not stop a person who can open the database file: they can be removed. So changes are
+also made visible. Every import, posting and lock writes a hash of what it stored into its audit
+record ("sealed"), and every audit record holds a hash of itself and of the record before it.
+"Check now" on the history page and `ledgermatch check` compare everything with these hashes.
 
-Triggers in the database refuse UPDATE and DELETE on these tables. Somebody with full access to
-the database can remove the triggers. For that case there is the hash chain: every audit record
-holds a hash of itself and of the record before it, and `audit_log.verify` finds the first one
-that does not fit. A person who can rewrite the whole chain and `audit_head` can still cheat. To
-stop that, copy the last hash to a place outside the database, for example into the PDF report.
-This copy is not built.
+**Noticed**, each with a test in `tests/test_attacks.py`: a changed, added, removed or replaced ledger
+entry or posting; a changed statement, bank line or invoice; a removed or changed month lock; a
+match whose status or people differ from the audit trail; a changed audit record.
+
+**Not noticed:**
+
+- Somebody rewrites the whole chain together with the data. The hashes have no secret in them. To
+  stop that, copy the last hash to a place outside of the database. This copy is not built.
+- Changes in the evidence and the parts of a match that still waits for a person, in the reason and
+  next step of an open line, in column profiles, and in people, roles and passwords.
+- Changes made before the database was upgraded to this version. The first record after the upgrade
+  seals the old entries as they are then. Old statements and invoices stay unsealed.
 
 ## What a transaction protects
 
-A transaction is a group of changes that is stored completely or not at all. One matching run is
-one transaction, and so is one approval. Two things follow.
+A transaction is a group of changes that is stored completely or not at all. One matching run stores
+its answer in one transaction, and so does one approval. Three things follow.
 
 **A crash leaves nothing half done.** An approval changes the match, the bank line, the invoice,
 the ledger and the audit trail. If the power fails after the third step, the database takes all of
@@ -157,6 +167,10 @@ second person waits a moment, then sees that the line is taken, and gets the mes
 decided". There is a second guard, because a page can be old: every change says what it expects,
 for example `UPDATE bank_lines SET match_id = 7 WHERE id = 3 AND match_id IS NULL`. If no row
 changes, somebody was faster, and everything is rolled back.
+
+**The rules think outside of it.** A run reads, thinks, and only then takes the lock to store its
+answer. If anybody changed something in the meantime, the answer is thrown away and the run starts
+again. So nobody waits for the thinking. A sign-in waits only for the storing, up to 60 seconds.
 
 The price is that writers queue. One firm with a handful of people does not notice. A bank with
 thousands of writers would lock single accounts instead of everything.
@@ -181,14 +195,39 @@ The report goes from the opening to the closing balance: matched, fees, differen
 refunds, change in unmatched money. The rows come from the ledger, the stated closing balance
 comes from the bank statement, so comparing them proves something.
 
-Locking a month locks everything before it as well, for all bank accounts, and there is no unlock.
-Work on an old line is still possible, but the entry is dated in an open month. The locked report
-keeps its numbers.
+Only a month that has ended can be locked, and only the next one in order. The first is the month of the
+earliest statement. The lock is for all bank accounts. The page says how many lines are still open and
+which account has no statement up to the last day, because files for that time are refused afterwards.
+Work on an old line is still possible, but the entry is dated in an open month and never in the future.
+
+The latest locked month can be opened again by two approvers: one asks with a reason, another one
+confirms. Both steps are in the audit trail. The report is stored when the month is locked, so the
+closed report from before can still be downloaded after that.
+
+## Who may do what alone
+
+An administrator adds people and resets passwords, and can neither propose nor approve. Nobody approves a
+match that they put forward, whatever the amount. A reset gives a link that works once, for the person
+who gets it. An administrator could keep the link and use it. The person then cannot sign in with
+the old password any more, and the reset is in the audit trail with the name of the administrator.
+
+An invented invoice looks like a real one to the rules. So a match that is certain still waits for an
+approver if one of its invoices was imported
+
+- by the person who runs the matching, or
+- by a preparer, after the payment was in the books, or
+- by a preparer, and no approver runs the matching.
+
+What this leaves open: an approver who imports an invented invoice can approve its match, because
+the rule put it forward and not they. And a preparer who guesses a payment before the bank file is there
+can prepare an invoice for it, which posts when an approver runs the matching.
 
 ## Known limits
 
 - The same line imported once as CSV and once as XML may have different texts, and so different
   fingerprints. The closing balance check then refuses the second file. It is not stored twice.
+- Texts longer than 1,000 characters and names longer than 255 are cut, and marked with [...].
+- Files are refused above 50,000 rows, empty rows included. An amount may have 10,000,000,000 at most.
 - Two statements for parts of the same day are refused, because balances are checked per day.
 - Short lists such as "INV-20543/44" are not read as two invoices.
 - Several payments without any invoice number are not added up for one invoice.
