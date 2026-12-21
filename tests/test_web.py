@@ -505,6 +505,17 @@ def test_the_demo_works_and_starts_over(tmp_path: Path) -> None:
         demo.site.database.engine.dispose()
 
 
+def test_the_first_page_quotes_the_benchmark(web: Web) -> None:
+    """The numbers on the page are the numbers in docs/BENCHMARK.txt, from both sets."""
+    page = web.browser().get("/sign-in").text
+    file = Path(__file__).parent.parent / "docs" / "BENCHMARK.txt"
+    text = file.read_text(encoding="utf-8")
+    rates = re.findall(r"matched automatically:.*\(([\d.]+%)\)", text)
+    wrong = re.findall(r"wrong automatic matches: +(\d+)", text)
+    assert len(rates) == 2 and wrong == ["0", "0"]
+    assert re.findall(r"matched ([\d.]+%)", page) == rates
+
+
 # The highlighter
 
 

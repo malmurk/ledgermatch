@@ -263,7 +263,9 @@ legend{font-weight:700;padding:0 0 8px}
 .adds.off{color:var(--bad)}
 
 /* Sign-in */
-.door{display:grid;grid-template-columns:1.15fr 1fr;gap:70px;padding:60px var(--side);max-width:1240px;border-top:3px solid var(--ink)}
+.door{display:grid;grid-template-columns:1.15fr 1fr;gap:70px;padding:60px var(--side);max-width:1240px}
+.top:has(+.busy){border-bottom:3px solid var(--ink)}
+.page>h1+table,.page>h1+form,.page>h1+dl{margin-top:16px}
 .door h1{font-size:54px}
 .door section{display:grid;gap:18px;align-content:start}
 .door h2{font-size:22px;font-weight:800}

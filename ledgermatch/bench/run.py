@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import statistics
 import tempfile
 import time
 from collections import Counter, defaultdict
@@ -152,15 +153,21 @@ def score_held_out() -> Score:
 
 
 def print_benchmark(seed: int, size: int) -> int:
-    """Print both sets separately. Returns 1 if anything was matched wrongly by itself."""
-    score, matching_seconds, full_seconds = score_generated(seed, size)
+    """Print both sets separately. Returns 1 if anything was matched wrongly by itself.
+
+    The machine may be busy, so the full run is timed five times.
+    """
+    score, matching_seconds, first = score_generated(seed, size)
+    month = generate(seed, size)
+    lines = [line for line, _ in month.lines]
+    automatic = score.count("right") + score.count("WRONG")
+    times = [first] + [_time_full_run(month.invoices, lines, automatic) for _ in range(4)]
     print(f"GENERATED SET: seed {seed}, {score.lines:,} bank lines, {size:,} invoices")
     _print_table(score)
     _print_summary(score)
     print(f"  time, matching only:                       {matching_seconds:6.2f} s")
-    print(
-        f"  time, import + match + post in SQLite:     {full_seconds:6.2f} s  (target under 10 s)"
-    )
+    print("  time, import + match + post in SQLite, five runs  (target under 10 s):")
+    print(f"      median {statistics.median(times):.2f} s, worst {max(times):.2f} s")
     held_out = score_held_out()
     print(f"\nHELD-OUT SET: {held_out.lines} bank lines, written before the rules, never tuned on")
     _print_summary(held_out)

@@ -18,6 +18,7 @@
 {% if items %}<table class="sheet inv"><thead><tr><th class="d">Date</th><th class="w">Payer</th><th class="st">Why</th><th class="n b">Amount</th></tr></thead><tbody>{% for i in items[:most] %}<tr><td class="d">{{ i.booked_on|day }}</td><td class="w">{{ i.payer or "No name" }}</td><td class="st">{{ {"match": "Matched with a small difference", "reversal": "Undone"}.get(i.note, i.note)|plain }}</td><td class="n b">{{ i.amount|money }}</td></tr>{% endfor %}</tbody></table>{% if items|length > most %}<p class="soft">The first {{ most }} are shown. The PDF and the XLSX hold all of them.</p>{% endif %}{% else %}<p>{{ empty }}</p>{% endif %}
 {% endmacro %}
 {{ listed("Unmatched on " ~ report.month.last_day|day, report.unmatched_items, "Every line up to this day is matched.") }}
+{% if report.unmatched_items %}<p class="soft">Lines that still wait for a review count as unmatched here.</p>{% endif %}
 {{ listed("Small differences", report.difference_items, "Nothing was written off this month.") }}
 {% endif %}
 </main>

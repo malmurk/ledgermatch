@@ -97,6 +97,7 @@ column_profiles        |                              |                     |
                                  +--< postings >--------------------+
 
 period_locks     audit_records     audit_head (one row)
+users --< sessions, uploads         attempts
 ```
 
 `--<` means one to many. Every table has a number as primary key.
@@ -114,6 +115,9 @@ period_locks     audit_records     audit_head (one row)
 | postings | one side of an entry; debit is positive, credit is negative | |
 | period_locks | one locked month | month is unique |
 | audit_records | one decision, with its hash | previous_hash is unique: the chain cannot fork |
+| sessions | one signed-in browser: the hash of its cookie and when it ends | the hash is unique |
+| uploads | a file between choosing it and importing it | belongs to one user |
+| attempts | one password try or one upload, kept for an hour to count them | |
 
 A match goes from `suggested` (by a rule) to `proposed` (by a person) to `posted`. It can end as
 `rejected`, `superseded` (another answer was chosen) or `undone`.
@@ -156,6 +160,20 @@ changes, somebody was faster, and everything is rolled back.
 
 The price is that writers queue. One firm with a handful of people does not notice. A bank with
 thousands of writers would lock single accounts instead of everything.
+
+## One request
+
+A click on "Accept match" sends a form to `/matches/7/accept`. In order:
+
+1. `web/app.py` refuses a body that is too large and adds the security headers to the answer.
+2. `web/site.py` looks up the cookie. No session: off to the sign-in page. Then it checks that the form
+   comes from this site and carries the secret of this session.
+3. `web/pages_review.py` opens one transaction and calls `review.approve`. The role and the rule about
+   own proposals are checked there, not on the page.
+4. If the operation raises an error, everything is rolled back and the page shows its text.
+5. Otherwise the browser goes on to the next line of the queue.
+
+The page works without JavaScript. `app.js` adds the keys, and htmx swaps the page without a reload.
 
 ## Month-end
 

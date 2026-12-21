@@ -1,7 +1,7 @@
 # The operations
 
 Everything a page or a command may do is one function in `ledgermatch/services`. The web pages
-should call these functions and nothing else.
+and the command line call these functions and nothing else.
 
 ## How to call one
 
@@ -27,6 +27,7 @@ with database.writing() as conn:          # use database.reading() for lists and
 | NotFound | no such match, line, invoice, account, profile or user | 404 |
 | AlreadyDecided | somebody was faster, or the match has another status now; reload the page | 409 |
 | PeriodLocked | the date is in a locked month | 409 |
+| TooManyAttempts | too many passwords or files in a short time | 429 |
 | StatementRefused | the statement does not add up or does not continue the books | 422 |
 | ImportRefused | the file cannot be read, is too large, or contradicts what is stored | 422 |
 | InvalidRequest | the input makes no sense, for example parts that do not add up | 422 |
@@ -110,7 +111,28 @@ any time. Suggestions that still hold keep their id.
 None or the first problem. Audit subjects look like `match 7`. `exports/pdf.py` and
 `exports/xlsx.py` turn a report into bytes.
 
-## Not here yet
+### Signing in: `services/sign_in.py`
 
-Passwords and sessions. The `users` table has a name and a role. The web leg adds the password
-hash with a new migration.
+| Operation | Who | Errors |
+|---|---|---|
+| `sign_in(database, name, password, address)` | anybody; returns the secret for the cookie or None | TooManyAttempts |
+| `find_session(conn, token)` | the web layer, on every request; returns a `Session` or None | |
+| `sign_out(conn, token)` | the web layer | |
+| `set_password(conn, actor, name, password)` | own password, or A for everybody | NotAllowed, NotFound, InvalidRequest |
+| `count_attempt(conn, key, most, minutes)` | the web layer, for uploads | TooManyAttempts |
+| `choose_account(conn, token, account_name)` | the web layer | NotFound |
+
+`sign_in` takes the database and not a connection: the try is counted in a transaction of its own,
+and the slow password check runs without holding the database. A new password ends all sessions of
+that person. TooManyAttempts is HTTP status 429.
+
+### Files between two pages: `services/uploads.py`
+
+`keep`, `get`, `set_options` and `forget`, for P and A. A file belongs to the person who sent it, and
+its id cannot be guessed. The preview runs the real import and then rolls it back, so it shows exactly
+what the import will do.
+
+### Lists for the pages: `services/lists.py`
+
+`status_totals`, `list_lines`, `get_line`, `place_in_queue`, `list_invoices`, `open_invoices_for_payer`,
+`recent_statements` and a few smaller ones. All of them only read, for V, P and A.
