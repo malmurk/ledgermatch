@@ -3,7 +3,8 @@
 For each protection: copy the project to a temporary folder, remove the protection there,
 run its test, and expect the test to fail. The project itself is never changed.
 
-    python scripts/prove_traps.py
+    python scripts/prove_traps.py            all of them
+    python scripts/prove_traps.py ledger     only those with this word in the title
 """
 
 from __future__ import annotations
@@ -86,7 +87,7 @@ CASES: list[tuple[str, str, list[Change]]] = [
 
 def run_test(folder: Path, test: str) -> tuple[int, str]:
     """Run one test on the code in the folder. Returns 0 if it passed, 1 if it failed, and why."""
-    environment = {**os.environ, "PYTHONPATH": str(folder), "PYTHONDONTWRITEBYTECODE": "1"}
+    environment = {**os.environ, "PYTHONPATH": str(folder), "PYTHONDONTWRITEBYTECODE": "1", "COLUMNS": "400"}
     command = [
         sys.executable,
         "-m",
@@ -107,7 +108,8 @@ def run_test(folder: Path, test: str) -> tuple[int, str]:
 def main() -> int:
     all_noticed = True
     print(f"{'protection':46}{'with it':10}{'without it':12}test")
-    for title, test, changes in CASES:
+    word = sys.argv[1] if len(sys.argv) > 1 else ""
+    for title, test, changes in [case for case in CASES if word in case[0]]:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
             folder = Path(temporary)
             skip = shutil.ignore_patterns("__pycache__")

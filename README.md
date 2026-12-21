@@ -47,6 +47,11 @@ ledgermatch bench                 the benchmark
 `ledgermatch bench` makes 10,000 bank lines and 10,000 invoices with a known truth (seed 7) and runs
 the held-out cases separately. See `docs/BENCHMARK.txt` for a full output with the date and machine.
 
+Results on 2026-12-21, five seeds: about 77 % matched automatically, no wrong automatic match, matching
+alone 0.5 to 1.8 seconds. The full run with import and storing took 6.5 to 10.3 seconds on a desktop
+that was busy with other work, so it is at the edge of its 10 second target. On the held-out cases,
+which are mostly hard ones, 26 of 54 lines matched automatically, none of them wrong.
+
 The held-out cases in `ledgermatch/bench/heldout_cases.json` were written before the rules and the
 generator, as the git history shows, and were not changed afterwards. They were written by the same
 author as the rules, so they are not an independent test.

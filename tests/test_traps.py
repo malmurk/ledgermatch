@@ -9,10 +9,16 @@ import tempfile
 import threading
 from pathlib import Path
 
-from helpers import LIMIT, SETTINGS, Office, eur
+from helpers import LIMIT, SETTINGS, Office
 from hypothesis import HealthCheck, settings
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
+from hypothesis.stateful import (
+    RuleBasedStateMachine,
+    initialize,
+    invariant,
+    precondition,
+    rule,
+)
 
 from ledgermatch.database import Database
 from ledgermatch.domain.errors import AlreadyDecided, LedgermatchError
@@ -128,7 +134,19 @@ class AnySequenceOfOperations(RuleBasedStateMachine):
         self.folder = tempfile.mkdtemp()
         copy = shutil.copy(type(self).template, Path(self.folder) / "test.db")
         self.office = Office(Database(f"sqlite:///{copy}"))
-        self.numbers = 1000
+        # Start with three posted matches, so that every example has something to undo.
+        self.office.add_invoices(
+            ("INV-1001", "Fern Books", "30.00"),
+            ("INV-1002", "Moss Tiles", "20.00"),
+            ("INV-1003", "Fern Books", "30.00"),
+        )
+        self.office.add_lines(
+            (1, "30.00", "Fern Books", "INV-1001"),
+            (1, "20.00", "Moss Tiles", "INV-1002"),
+            (1, "29.97", "Fern Books", "INV-1003"),
+        )
+        assert self.office.match().automatic == 3
+        self.numbers = 1003
 
     def teardown(self) -> None:
         if hasattr(self, "office"):
@@ -198,7 +216,7 @@ class AnySequenceOfOperations(RuleBasedStateMachine):
         with self.office.db.reading() as conn:
             report = month_end.build_report(conn, self.office.vic, "Main", Month(2026, 11))
             assert report.problems() == []
-            assert report.closing in (self.office.balance, eur("0.00"))
+            assert report.closing == self.office.balance
             assert audit_log.verify(conn, self.office.vic) is None
 
 

@@ -11,13 +11,28 @@ from helpers import eur, nov
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ledgermatch.domain.errors import CurrencyMismatch, StatementRefused, UnbalancedEntry
+from ledgermatch.domain.errors import (
+    CurrencyMismatch,
+    StatementRefused,
+    UnbalancedEntry,
+)
 from ledgermatch.domain.journal import Entry, EntryKind, Posting
 from ledgermatch.domain.money import Money
 from ledgermatch.domain.records import Account
-from ledgermatch.domain.statement import Statement, StatementLine, check_adds_up, fingerprints
+from ledgermatch.domain.statement import (
+    Statement,
+    StatementLine,
+    check_adds_up,
+    fingerprints,
+)
 from ledgermatch.domain.subset_sum import find_subsets
-from ledgermatch.domain.text import NameMatch, Typo, compare_names, find_typo, possible_references
+from ledgermatch.domain.text import (
+    NameMatch,
+    Typo,
+    compare_names,
+    find_typo,
+    possible_references,
+)
 
 
 def test_currencies_never_mix() -> None:

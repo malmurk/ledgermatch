@@ -14,7 +14,11 @@ from openpyxl import Workbook
 from ledgermatch.domain.errors import ImportRefused
 from ledgermatch.domain.statement import check_adds_up
 from ledgermatch.importers.camt053 import read_camt053
-from ledgermatch.importers.csv_statement import ColumnProfile, parse_number, read_csv_statement
+from ledgermatch.importers.csv_statement import (
+    ColumnProfile,
+    parse_number,
+    read_csv_statement,
+)
 from ledgermatch.importers.invoices import read_invoices
 
 SAMPLES = Path(__file__).parent.parent / "samples"
