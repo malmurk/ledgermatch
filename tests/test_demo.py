@@ -335,6 +335,17 @@ def test_one_visitor_plays_all_the_people_in_the_same_books(demo: Demo) -> None:
         assert "Mine" in guest.http.get("/import").text
 
 
+def test_the_cookie_of_the_books_is_protected(tmp_path: Path) -> None:
+    safe = Demo(tmp_path, minutes=60, secure=True)
+    try:
+        sent = Guest(safe).become("Ana").headers.get_list("set-cookie")
+        [books] = [cookie for cookie in sent if "books" in cookie]
+        assert books.startswith("__Host-books=")
+        assert all(word in books for word in ("HttpOnly", "Secure", "SameSite=lax", "Path=/"))
+    finally:
+        safe.close()
+
+
 def test_books_nobody_uses_go_and_the_visitor_is_told(demo: Demo) -> None:
     guest = Guest(demo)
     guest.become("Pat")
