@@ -99,7 +99,13 @@ What the proxy must do:
 1. Overwrite `X-Forwarded-For` with the address of the visitor, not add to it.
 2. Pass the `Host` header on.
 3. Refuse a request body above 3 MB for the demo, and above 21 MB for `serve`.
-4. Limit a request to 60 seconds, and one address to about 20 requests a second.
+4. End every request after 60 seconds. This one is required: the program itself waits for ever, and a
+   request that never ends keeps its demo books.
+5. Limit one address to 20 requests a second, with 40 in a burst, and to 20 at once. A first visit loads
+   one page and five files. The program answers at most 10 requests at once in the same demo books.
+
+Give the site an IPv4 address only, no AAAA record. That is a recommendation. The limits below count a /56
+of IPv6 as one address, but some providers hand out a /48, which is 256 of them.
 
 What the host must do:
 
@@ -118,8 +124,10 @@ docker run -d --restart unless-stopped --memory 2g -p 127.0.0.1:4320:4320 \
   -e LEDGERMATCH_HTTPS=1 -e LEDGERMATCH_PROXY=172.17.0.0/16 ledgermatch
 ```
 
-What one address may do in an hour in the demo: 20 new books, 60 sign-ins, 30 uploads, 60 matching runs, 40
-reports. All addresses together may do 20 times as much.
+What one address may do in an hour in the demo: 20 new books, 60 sign-ins, 30 uploads, 60 readings of a
+file, 60 matching runs, 40 reports. There is no total for all addresses, because a stranger could use it up
+for everybody. One address has 8 of the 60 places at most. When all are taken, the address with the most
+gives one up, down to two.
 
 With 40 visitors who all came in the same second and clicked twice a second, nothing was refused. The server
 took 344 MB, the disk 71 MB. A typical request took 111 ms, 95 of 100 were under 5.6 s, the slowest took
@@ -171,7 +179,7 @@ work this page can miss it. All pages and query plans: `docs/PAGES.txt`.
 - The browser gets a strict content policy: no script and no style inside the page.
 - Files are read in a process of their own with a limit on time and memory. The demo takes files up to
   2 MB and 2,000 rows, and the program opens no connections by itself.
-- Matching, reports and file reading stand in line, and one address counts as one, a /64 of IPv6 too.
+- Matching, reports and file reading stand in line, and one address counts as one, a /56 of IPv6 too.
 - `pip-audit` on 2026-12-22 names one known hole: Pillow 13.0.0, CVE-2026-137940. There is no fixed version
   yet. Pillow comes with reportlab for the PDF. The program never opens a picture from a visitor with it.
 

@@ -140,15 +140,16 @@ record ("sealed"), and every audit record holds a hash of itself and of the reco
 "Check now" on the history page and `ledgermatch check` compare everything with these hashes.
 
 **Noticed**, each with a test in `tests/test_attacks.py`: a changed, added, removed or replaced ledger
-entry or posting; a changed statement, bank line or invoice; a removed or changed month lock; a
-match whose status or people differ from the audit trail; a changed audit record.
+entry or posting; a changed statement, bank line or invoice; a removed or changed month lock, or the
+reason to open it again; a match whose status, rule or people differ from the audit trail; a posted match
+with other parts, or a bank line that was given to another match; a changed audit record.
 
 **Not noticed:**
 
 - Somebody rewrites the whole chain together with the data. The hashes have no secret in them. To
   stop that, copy the last hash to a place outside of the database. This copy is not built.
-- Changes in the evidence and the parts of a match that still waits for a person, in the reason and
-  next step of an open line, in column profiles, and in people, roles and passwords.
+- Changes in the evidence of a match, posted or not, in the parts and the rule of a match that still waits
+  for a person, in the reason and next step of an open line, in column profiles, and in people, roles and passwords.
 - Changes made before the database was upgraded to this version. The first record after the upgrade
   seals the old entries as they are then. Old statements and invoices stay unsealed.
 
@@ -232,11 +233,21 @@ names who imported the invoice and who ran the matching.
 - **Matching** counts its steps (`domain/effort.py`). A line that needs too many goes to the exceptions with
   the reason, and so does the rest of a run that needs too many. Nothing such a line might have wanted is
   matched by itself. The steps are counted and not timed, so the result is the same on every machine.
+  Every part of an answer counts too, because a payout can have thousands. A step takes about a millionth
+  of a second: the worst books that were built against it took 4 s for the 3 million steps of the demo.
+  10,000 generated lines need 0.7 million. If the books change during a run it starts again, but all tries
+  together take twice the steps of one run at most.
 - **Heavy work stands in line** (`web/limits.py`): three files, two matching runs and one report at a time.
   Visitors take turns, and one visitor has one place at work.
-- **Limits count networks**: a whole /64 for IPv6. They hold for one address and for all together.
+- **Limits count networks**: a whole /56 for IPv6, which is what many homes get. There is no total for all
+  addresses together, because one stranger could use it up for everybody.
+- **Text from outside** is short where it is repeated: 8,000 bytes for a form field, 500 characters for a
+  message, 60 columns on the page where columns are chosen.
 - **The demo** gives every visitor a copy of the books (`web/shelf.py`). At most 60 copies, 8 for one
-  address, 20 MB each. A copy goes after an hour without a click, or after 10 minutes if others wait.
+  address, 20 MB each. A copy goes after an hour without a click, or after 10 minutes if others wait. If
+  nobody was away that long, the address with the most copies gives up the one that was idle the longest,
+  as long as it has more than two. Only a page of a signed-in person counts as a click. A copy answers 10
+  requests at once, and keeps the last file it read, so loading a preview again costs nothing.
 
 ## Known limits
 

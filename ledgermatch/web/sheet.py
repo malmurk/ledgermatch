@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from ledgermatch.domain.money import Money, total
 from ledgermatch.domain.records import Account, Allocation, BankLine, Invoice
@@ -78,16 +79,24 @@ def find_words(text: str, accept: Callable[[str], bool]) -> list[Span]:
 
     Example: in "paid INV 20451 thanks" the key INV20451 stands at "INV 20451".
     """
-    words = [(m.start(), m.end(), reference_key(m.group())) for m in _WORD.finditer(text)]
+    words = _words_of(text)
     found: list[Span] = []
+    taken: set[int] = set()  # positions of words that belong to a find already
     for length in (1, 2, 3):
         for first in range(len(words) - length + 1):
             group = words[first : first + length]
             if accept("".join(word[2] for word in group)):
-                span = (group[0][0], group[-1][1])
-                if not any(a < span[1] and span[0] < b for a, b in found):
-                    found.append(span)
+                positions = range(first, first + length)
+                if taken.isdisjoint(positions):
+                    found.append((group[0][0], group[-1][1]))
+                    taken.update(positions)
     return found
+
+
+@lru_cache(maxsize=1_000)
+def _words_of(text: str) -> list[tuple[int, int, str]]:
+    """Start, end and key of every word. A match may look for 200 numbers in the same text."""
+    return [(m.start(), m.end(), reference_key(m.group())) for m in _WORD.finditer(text)]
 
 
 def _where(

@@ -101,9 +101,12 @@ class Book:
     def _add_line(self, line: BankLine) -> None:
         self._check_currency(line.amount)
         self.waiting[line.id] = line
-        self._references[line.id] = possible_references(line.text)
+        # Once the run is over and nothing is certain any more, nobody asks for these.
+        nobody_asks = self.effort.is_over and len(self.given_up) > _MOST_GIVEN_UP
+        self._references[line.id] = [] if nobody_asks else possible_references(line.text)
         try:
             self.effort.next_line()
+            self.effort.spend(len(line.text) // 3)  # for cutting the text into words
             self._cited[line.id] = self._find_cited(line)
         except OverLimit as limit:
             self.give_up(line, str(limit))

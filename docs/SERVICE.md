@@ -28,6 +28,7 @@ with database.writing() as conn:          # use database.reading() for lists and
 | AlreadyDecided | somebody was faster, or the match has another status now; reload the page | 409 |
 | PeriodLocked | the date is in a locked month | 409 |
 | TooManyAttempts | too many passwords or files in a short time | 429 |
+| ServerBusy | no room or no turn right now; the same try works later | 503 |
 | StatementRefused | the statement does not add up or does not continue the books | 422 |
 | ImportRefused | the file cannot be read, is too large, or contradicts what is stored | 422 |
 | InvalidRequest | the input makes no sense, for example parts that do not add up | 422 |
@@ -72,7 +73,8 @@ Both imports return `ImportResult(new, already_there)`.
 
 Returns `RunResult(automatic, review, exceptions)`, counted in bank lines. It can be repeated at
 any time. Suggestions that still hold keep their id. It takes the database and not a connection, because
-the rules think between two transactions. AlreadyDecided comes only after five changes in a row.
+the rules think between two transactions. AlreadyDecided comes only after five changes in a row, or
+earlier if the tries together took more steps than one run may take.
 
 ### Review: `services/review.py`
 

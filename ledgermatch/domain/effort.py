@@ -21,6 +21,10 @@ class Effort:
         self.per_line, self.per_run = per_line, per_run
         self.line_steps = self.run_steps = 0
 
+    @property
+    def is_over(self) -> bool:
+        return self.run_steps > self.per_run
+
     def next_line(self) -> None:
         self.line_steps = 0
         self.spend(0)
@@ -29,7 +33,7 @@ class Effort:
         """Call it before or right after the work, with about as many steps as it takes."""
         self.line_steps += steps
         self.run_steps += steps
-        if self.run_steps > self.per_run:
+        if self.is_over:
             raise OverLimit(RUN_IS_OVER)
         if self.line_steps > self.per_line:
             raise OverLimit(LINE_IS_TOO_MUCH)
