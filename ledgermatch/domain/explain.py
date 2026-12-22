@@ -6,13 +6,19 @@ from dataclasses import dataclass
 
 from ledgermatch.domain.book import Book
 from ledgermatch.domain.money import total
-from ledgermatch.domain.records import BankLine
+from ledgermatch.domain.records import BankLine, Invoice
 
 
 @dataclass(frozen=True, slots=True)
 class Explanation:
     reason: str
     next_step: str
+
+
+def _listed(invoices: list[Invoice], most: int = 12) -> str:
+    """Example: "INV-1, INV-2". A long list ends with "and 30 more"."""
+    more = f" and {len(invoices) - most} more" if len(invoices) > most else ""
+    return ", ".join(i.number for i in invoices[:most]) + more
 
 
 def explain(line: BankLine, book: Book) -> Explanation:
@@ -30,7 +36,7 @@ def explain(line: BankLine, book: Book) -> Explanation:
     cited = book.cited_invoices(line)
     still_open = [i for i in cited if not i.open.is_zero()]
     if still_open:
-        numbers = ", ".join(i.number for i in still_open)
+        numbers = _listed(still_open)
         due = total((i.open for i in still_open), book.currency)
         return Explanation(
             f"Names {numbers} with {due} open, but pays {line.amount}.",
@@ -38,7 +44,7 @@ def explain(line: BankLine, book: Book) -> Explanation:
             "differences or customer credit.",
         )
     if cited:
-        numbers = ", ".join(i.number for i in cited)
+        numbers = _listed(cited)
         return Explanation(
             f"Names {numbers}, which is already paid.",
             "Check whether the customer meant another invoice or paid too much.",

@@ -94,7 +94,7 @@ def amount_and_name(line: BankLine, book: Book, settings: MatchSettings) -> list
     if not fits:
         return []
     doubts = []
-    groups = _search_groups(invoices, line.amount, settings, smallest=2)
+    groups = _search_groups(invoices, line.amount, book, settings, smallest=2)
     if groups.found or not groups.complete:
         doubts.append("But several invoices together may also make this amount")
     if book.looks_like_a_repeat(line, settings.repeat_days):
@@ -128,6 +128,7 @@ def reference_with_typo(line: BankLine, book: Book, settings: MatchSettings) -> 
     for invoice in invoices:
         if invoice.open != line.amount:
             continue
+        book.effort.spend(2 * len(book.references(line)))
         typo = _typo_in(book.references(line), invoice)
         if typo is None:
             continue
@@ -181,8 +182,9 @@ def one_payment_many_invoices(
     if missing.amount <= 0 or (not cited and book.names_a_number(line)):
         return []
     invoices, same_name = book.open_invoices_of_payer(line)
-    others = [i for i in invoices if i not in cited]
-    search = _search_groups(others, missing, settings, smallest=1 if cited else 2)
+    cited_ids = {i.id for i in cited}
+    others = [i for i in invoices if i.id not in cited_ids]
+    search = _search_groups(others, missing, book, settings, smallest=1 if cited else 2)
     answers = []
     for found in search.found:
         group = cited + found
@@ -207,7 +209,7 @@ class GroupSearch:
 
 
 def _search_groups(
-    invoices: list[Invoice], target: Money, settings: MatchSettings, smallest: int
+    invoices: list[Invoice], target: Money, book: Book, settings: MatchSettings, smallest: int
 ) -> GroupSearch:
     """Look for groups with this sum among the oldest open invoices, within the stated limits.
 
@@ -221,6 +223,7 @@ def _search_groups(
         max_size=settings.max_invoices,
         max_steps=settings.max_steps,
     )
+    book.effort.spend(search.steps)
     groups = [[oldest[position] for position in answer] for answer in search.answers]
     return GroupSearch(groups, complete=search.complete and len(oldest) == len(invoices))
 

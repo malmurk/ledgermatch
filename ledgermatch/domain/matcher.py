@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
 from ledgermatch.domain.book import Book
+from ledgermatch.domain.effort import OverLimit
 from ledgermatch.domain.explain import Explanation, explain
 from ledgermatch.domain.records import BankLine, Confidence, MatchSettings, Proposal
 from ledgermatch.domain.rules import RULES, Rule
@@ -34,6 +35,9 @@ def match_lines(book: Book, settings: MatchSettings, refusals: Refusals = Refusa
     One certain answer is matched. Any other answer, or more than one, goes to a person.
     Example: with two open invoices of 145.00 and a payment of 145.00 without a number,
     rule 2 finds two answers, so both are shown and none is picked.
+
+    A line that needs too much work is given up. It goes to the exceptions with the reason, and
+    nothing it might have wanted is matched by itself any more.
     """
     outcome = Outcome()
     for rule in RULES:
@@ -42,18 +46,29 @@ def match_lines(book: Book, settings: MatchSettings, refusals: Refusals = Refusa
         for line_id, options in answers.items():
             if line_id not in book.waiting:
                 continue  # matched a moment ago, together with another line
+            if any(i in book.given_up for option in options for i in option.line_ids):
+                continue  # a part of this answer was given up
             if rule.first_payment_wins and not all(book.still_open(o) for o in options):
                 continue  # an earlier payment took the invoice; the next rules look at this line
             if not rule.first_payment_wins:
                 options = [_mark_if_contested(option, wanted_by) for option in options]
+            if len(options) == 1 and book.may_be_wanted_by_others(options[0]):
+                note = "A line that nobody could look at fully may want the same invoice"
+                options = [_make_uncertain(options[0], note)]
             if len(options) == 1 and options[0].confidence is Confidence.CERTAIN:
                 book.settle(options[0])
                 outcome.automatic.append(options[0])
             else:
                 outcome.review[line_id] = options
                 del book.waiting[line_id]
-    for line in book.waiting.values():
-        outcome.exceptions[line.id] = explain(line, book)
+    for line in _oldest_first(book):
+        try:
+            book.effort.next_line()
+            outcome.exceptions[line.id] = explain(line, book)
+        except OverLimit as limit:
+            book.give_up(line, str(limit))
+    for line_id, (_, reason) in book.given_up.items():
+        outcome.exceptions[line_id] = Explanation(reason, "Match it by hand.")
     return outcome
 
 
@@ -67,9 +82,18 @@ def _collect_answers(
     """Ask one rule about every waiting line, oldest first."""
     answers: dict[int, list[Proposal]] = {}
     for line in _oldest_first(book):
+        try:
+            book.effort.next_line()
+            found = rule.find(line, book, settings)
+            book.effort.spend(10 * len(found))
+            if len(found) > settings.max_answers:
+                raise OverLimit(f"More than {settings.max_answers} answers fit this line.")
+        except OverLimit as limit:
+            book.give_up(line, str(limit))
+            continue
         options = [
             _respect_refusals(option, refusals)
-            for option in rule.find(line, book, settings)
+            for option in found
             if option.signature() not in refusals.signatures
         ]
         if options:

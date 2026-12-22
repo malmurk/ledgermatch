@@ -11,6 +11,7 @@ from sqlalchemy import BigInteger, Connection, Row, Update, bindparam, func, ins
 
 from ledgermatch.database import Database
 from ledgermatch.domain.book import Book
+from ledgermatch.domain.effort import Effort
 from ledgermatch.domain.errors import AlreadyDecided
 from ledgermatch.domain.journal import entry_for_match
 from ledgermatch.domain.matcher import Outcome, Refusals, match_lines
@@ -27,7 +28,7 @@ from ledgermatch.domain.records import (
     payments_from,
 )
 from ledgermatch.domain.roles import Actor, Permission, Role
-from ledgermatch.services import audit_log
+from ledgermatch.services import audit_log, sign_in
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.imports import find_bank_account
 from ledgermatch.services.ledger import NewEntry, add_entries, first_open_day, locked_through
@@ -97,6 +98,7 @@ def run_matching(
                 _load_invoices(conn, account.currency),
                 _load_payments(conn, account.currency),
                 lines.values(),
+                Effort(settings.max_line_steps, settings.max_run_steps),
             )
             refusals = _load_refusals(conn, account.id)
             origins = _load_origins(conn, actor)
@@ -110,7 +112,8 @@ def run_matching(
 
 def _newest_change(conn: Connection) -> int | None:
     """The number of the last audit record. Every change writes one. Signing in changes nothing."""
-    newest = select(audit_records.c.seq).where(audit_records.c.action != "sign in")
+    changes_nothing = audit_records.c.action.in_(sign_in.CHANGES_NOTHING)
+    newest = select(audit_records.c.seq).where(~changes_nothing)
     found: int | None = conn.execute(
         newest.order_by(audit_records.c.seq.desc()).limit(1)
     ).scalar_one_or_none()

@@ -177,6 +177,10 @@ class Session:
     bank_account_id: int | None
 
 
+# Audit actions that leave the books as they are, so a matching run need not start again for them.
+CHANGES_NOTHING = ("sign in", "failed sign in")
+
+
 def sign_in(database: Database, name: str, password: str, address: str) -> str | None:
     """Returns the secret for the cookie, or None if name and password do not fit.
 
@@ -192,7 +196,12 @@ def sign_in(database: Database, name: str, password: str, address: str) -> str |
         user = conn.execute(select(users).where(users.c.name == name)).one_or_none()
     stored = user.password_hash if user is not None and user.password_hash else _NOBODY
     fits = is_password(password[:_LONGEST_PASSWORD], stored)
-    if user is None or not fits:
+    if user is None:
+        return None
+    if not fits:
+        with database.writing() as conn:
+            event = Event("failed sign in", f"user {user.name}", {}, {"address": address[:64]})
+            audit_log.record(conn, "nobody", [event])
         return None
     token = secrets.token_urlsafe(32)
     with database.writing() as conn:

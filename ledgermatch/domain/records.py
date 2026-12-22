@@ -140,4 +140,7 @@ class MatchSettings:
     max_candidates: int = 25  # invoices looked at when searching for a sum
     max_invoices: int = 8  # invoices one payment may cover in that search
     max_steps: int = 20_000  # the search gives up after this many steps
+    max_answers: int = 20  # with more answers than this a person starts from the line itself
+    max_line_steps: int = 500_000  # work for one rule and one line, about half a second at most
+    max_run_steps: int = 100_000_000  # work for a whole run, about two minutes at most
     fee_schedules: tuple[FeeSchedule, ...] = ()

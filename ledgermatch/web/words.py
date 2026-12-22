@@ -100,6 +100,10 @@ _SHORT = (
     ("An earlier match was undone", "An earlier match was undone", "Match it by hand"),
     ("Names an invoice number", "Invoice number not in the list", "Import the invoice, then match again"),
     ("Names", "Pays another amount than named", "Ask about the gap, then match by hand"),
+    ("There is too much to compare", "Too much to compare it with", "Match it by hand"),
+    ("The run reached its limit", "The run ended before this line", "Match it by hand"),
+    ("More than", "Too many answers fit", "Match it by hand"),
+    ("The text fits more than", "Names too many invoice numbers", "Match it by hand"),
     ("No reference", "Unknown payer, no reference", "Find out who paid"),
     ("No invoice of", "No invoices make this amount", "Ask which invoices it covers"),
 )  # fmt: skip
