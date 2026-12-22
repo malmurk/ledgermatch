@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from urllib.parse import quote
 
+from anyio.to_thread import current_default_thread_limiter
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.datastructures import MutableHeaders
@@ -110,9 +113,19 @@ class OwnBooks:
                 self.shelf.give_back(request.state.books)
 
 
+# The lines for heavy work hold 86 at most, so some threads are always left for the pages.
+THREADS = 120
+
+
+@asynccontextmanager
+async def _more_threads(app: FastAPI) -> AsyncIterator[None]:
+    current_default_thread_limiter().total_tokens = THREADS
+    yield
+
+
 def create_app(site: Site) -> FastAPI:
     app = FastAPI(
-        title="Ledgermatch", docs_url=None, redoc_url=None, openapi_url=None,
+        title="Ledgermatch", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_more_threads,
         dependencies=[Depends(checked_form)],
     )  # fmt: skip
     app.state.site = site

@@ -59,10 +59,10 @@ class Site:
     most_waiting_bytes: int = 0
     shelf: Shelf | None = None
     limits: Limits = field(default_factory=Limits)
-    # One line for each kind of heavy work. Together they leave most threads to the pages.
-    reading_turns: Turns = field(default_factory=lambda: Turns(2, 10))
-    matching_turns: Turns = field(default_factory=lambda: Turns(2, 6))
-    report_turns: Turns = field(default_factory=lambda: Turns(1, 6))
+    # One line for each kind of heavy work. Whoever waits keeps a thread, see THREADS in app.py.
+    reading_turns: Turns = field(default_factory=lambda: Turns(3, 40))
+    matching_turns: Turns = field(default_factory=lambda: Turns(2, 20))
+    report_turns: Turns = field(default_factory=lambda: Turns(1, 20))
 
     @property
     def is_demo(self) -> bool:

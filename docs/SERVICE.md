@@ -84,7 +84,7 @@ the rules think between two transactions. AlreadyDecided comes only after five c
 | `put_forward(conn, actor, match_id)` | P A | NotFound, AlreadyDecided |
 | `propose(conn, actor, line_ids, parts, note, replaces=)` | P A | NotFound, InvalidRequest, AlreadyDecided |
 | `reject(conn, actor, match_id, reason)` | P A | NotFound, AlreadyDecided |
-| `approve(conn, actor, match_id, posted_on=)` | A | NotFound, AlreadyDecided, PeriodLocked, InvalidRequest |
+| `approve(conn, actor, match_id, posted_on=)` | A | NotFound, NotAllowed, AlreadyDecided, PeriodLocked, InvalidRequest |
 | `undo(conn, actor, match_id, reason, posted_on=)` | A | NotFound, AlreadyDecided, PeriodLocked, InvalidRequest |
 
 - "Accept" on the page is `put_forward` for a preparer and `approve` for an approver.
@@ -93,6 +93,8 @@ the rules think between two transactions. AlreadyDecided comes only after five c
 - `parts` are `PartRequest(account, amount, invoice_number)`. The accounts are `receivables`,
   `payment_fees`, `differences`, `customer_credit` and `refunds`. The amounts must add up to the
   bank lines: 97.00 received for an invoice of 100.00 is receivables 100.00, payment_fees -3.00.
+- Own invoices: `approve` refuses a match on an invoice that the approver imported.
+  `why_not_approve(conn, actor, match)` returns the reason and who can, for the page.
 - Own proposals: `approve` refuses them, whatever the amount. Putting a rule's suggestion forward
   makes it your own proposal.
 - If the month of the bank line is locked, pass `posted_on` with a day in an open month,

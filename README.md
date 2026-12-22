@@ -19,7 +19,8 @@ python scripts/start.py
 It makes a virtual environment in `.venv`, installs the program there, and starts the demo on
 http://127.0.0.1:4320. Choose a person on the first page. Ana and Bo approve, Pat prepares, Vic reads,
 Kim manages the people.
-The demo starts over every 60 minutes, and Ctrl+C stops it. Its passwords are public on purpose.
+Every visitor gets books of their own, which go 60 minutes after the last click. Choosing another person
+keeps the books. Ctrl+C stops the demo. Its passwords are public on purpose.
 
 Things to try:
 
@@ -37,6 +38,7 @@ python scripts/start.py --test    installs the test tools, then type check and a
 python scripts/test_postgres.py   the PostgreSQL tests on a server of their own, stopped afterwards
 python scripts/prove_traps.py     removes each protection and shows that its test fails
 python scripts/measure_pages.py   page times and query plans on 10,000 bank lines
+python scripts/measure_demo.py    40 visitors in the demo at once: pages, memory, disk
 ledgermatch bench                 the benchmark
 pip-audit --skip-editable         known holes in the packages
 ```
@@ -61,10 +63,7 @@ The line about made-up data is only in the demo. The database is `ledgermatch.db
 folder. For PostgreSQL install `.[postgres]` and set
 `LEDGERMATCH_DATABASE_URL=postgresql+psycopg://...`. Settings: see `ledgermatch.example.toml`.
 
-The server speaks plain HTTP. Outside of your own machine put it behind a proxy with HTTPS and start it
-with `--https`, which marks the cookie as secure. The proxy must pass the `Host` header on.
-Password tries are counted for each address. Behind a proxy that is the address of the proxy, until you
-name it with `--proxy 127.0.0.1`. The proxy must then overwrite `X-Forwarded-For`, not add to it.
+Outside of your own machine it needs the settings under "Put it on a server".
 
 The same steps work without web pages:
 
@@ -80,6 +79,51 @@ ledgermatch --as Ana report Main 2026-11 --pdf report.pdf --xlsx report.xlsx
 ```
 
 The command line trusts `--as`, because whoever can run it can open the database file anyway.
+
+## Put it on a server
+
+The server speaks plain HTTP and belongs behind a proxy with HTTPS. The settings below hold for `demo` and
+for `serve`:
+
+| Setting | Value | Without it |
+|---|---|---|
+| `--https` or `LEDGERMATCH_HTTPS=1` | always, once the site has HTTPS | the cookie also travels over plain HTTP |
+| `--proxy` or `LEDGERMATCH_PROXY` | the exact address or network of the proxy, such as `127.0.0.1` or `10.0.0.0/8` | all visitors count as one address and share its limits; a warning says so at the start |
+| `--host` | `0.0.0.0` only if the proxy is on another machine | only this machine can connect |
+| `--minutes` (demo) | 60 | books go after 60 minutes without a click |
+
+The program refuses `--proxy *`, because then everybody could choose their own address.
+
+What the proxy must do:
+
+1. Overwrite `X-Forwarded-For` with the address of the visitor, not add to it.
+2. Pass the `Host` header on.
+3. Refuse a request body above 3 MB for the demo, and above 21 MB for `serve`.
+4. Limit a request to 60 seconds, and one address to about 20 requests a second.
+
+What the host must do:
+
+1. Run one process. The limits and the demo books are in its memory.
+2. Allow 2 GB of memory and restart the program when it ends. Up to three files are read at once, each in
+   a process with at most 300 MB in the demo and 1,000 MB in `serve`. For `serve` allow 4 GB.
+3. Allow the demo 4 GB in the temporary folder: 60 visitors with 20 MB each, twice that for a moment.
+4. Stop it with SIGTERM, and give it 10 seconds. The demo then removes its files. After a hard stop the
+   next start removes them, if it has the same temporary folder.
+5. For `serve`: make a backup of the database. The program does not make one.
+
+With Docker, for a proxy in the network 172.17.0.0/16:
+
+```
+docker run -d --restart unless-stopped --memory 2g -p 127.0.0.1:4320:4320 \
+  -e LEDGERMATCH_HTTPS=1 -e LEDGERMATCH_PROXY=172.17.0.0/16 ledgermatch
+```
+
+What one address may do in an hour in the demo: 20 new books, 60 sign-ins, 30 uploads, 60 matching runs, 40
+reports. All addresses together may do 20 times as much.
+
+With 40 visitors who all came in the same second and clicked twice a second, nothing was refused. The server
+took 344 MB, the disk 71 MB. A typical request took 111 ms, 95 of 100 were under 5.6 s, the slowest took
+6.1 s: all 40 opened their files at once and stood in line. The full output is in `docs/DEMO-LOAD.txt`.
 
 ## Benchmark
 
@@ -110,8 +154,9 @@ work this page can miss it. All pages and query plans: `docs/PAGES.txt`.
 
 - camt.053 was tested only on a sample file written for this project, not on a file from a bank.
 - The Docker image was not built on the machine where this was written. The CI file builds it.
-- One process and one database. The limits for password tries and uploads are in the database, but the
-  demo with its reset is made for one process.
+- One process and one database. Limits other than wrong passwords are in the memory of the process and
+  start again with it.
+- The deploy settings above were not tried on a hosting service yet.
 
 ## Safety
 
@@ -119,12 +164,16 @@ work this page can miss it. All pages and query plans: `docs/PAGES.txt`.
 - Every page except the sign-in needs a session. Every form carries a secret and must come from this
   site. The services check the role again, so a hidden button is not the protection.
 - Five wrong passwords in 15 minutes for one name and address, then a wait.
-- Nobody approves their own proposal, and people are managed by an administrator who cannot approve.
+- Nobody approves their own proposal, or a match on an invoice that they imported. The page names who
+  can. People are managed by an administrator who cannot approve.
 - "Check now" on the history page compares the data with the audit trail. What it cannot notice is in
   `docs/HOW-IT-WORKS.md`.
 - The browser gets a strict content policy: no script and no style inside the page.
-- The demo takes files up to 2 MB and 2,000 rows, and the program opens no connections by itself.
-- `pip-audit` found no known holes on 2026-12-21.
+- Files are read in a process of their own with a limit on time and memory. The demo takes files up to
+  2 MB and 2,000 rows, and the program opens no connections by itself.
+- Matching, reports and file reading stand in line, and one address counts as one, a /64 of IPv6 too.
+- `pip-audit` on 2026-12-22 names one known hole: Pillow 13.0.0, CVE-2026-137940. There is no fixed version
+  yet. Pillow comes with reportlab for the PDF. The program never opens a picture from a visitor with it.
 
 `scripts/prove_traps.py` removes these protections one by one and shows that a test fails each time.
 

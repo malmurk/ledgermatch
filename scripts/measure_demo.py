@@ -192,7 +192,7 @@ def _measure(count: int, pid: int, folder: Path) -> str:
             f"  {what:<24} {statistics.median(some) * 1000:6.0f} ms {max(some) * 1000:6.0f} ms"
         )
     said += [f"  not in order: {line}" for line in sorted(set(wrong))[:10]]
-    said.append("  Reading a file adds a process of its own with at most 300 MB, two at once.")
+    said.append("  Reading a file adds a process of its own with at most 300 MB, three at once.")
     return "\n".join(said)
 
 

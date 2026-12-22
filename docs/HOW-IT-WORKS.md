@@ -207,7 +207,8 @@ closed report from before can still be downloaded after that.
 ## Who may do what alone
 
 An administrator adds people and resets passwords, and can neither propose nor approve. Nobody approves a
-match that they put forward, whatever the amount. A reset gives a link that works once, for the person
+match that they put forward, whatever the amount. Nobody approves a match on an invoice that they
+imported, also if a rule or a colleague put the match forward. The page says why and names who can. A reset gives a link that works once, for the person
 who gets it. An administrator could keep the link and use it. The person then cannot sign in with
 the old password any more, and the reset is in the audit trail with the name of the administrator.
 
@@ -218,11 +219,29 @@ approver if one of its invoices was imported
 - by a preparer, after the payment was in the books, or
 - by a preparer, and no approver runs the matching.
 
-What this leaves open: an approver who imports an invented invoice can approve its match, because
-the rule put it forward and not they. And a preparer who guesses a payment before the bank file is there
-can prepare an invoice for it, which posts when an approver runs the matching.
+What this leaves open: a certain match on an invoice from an approver posts by itself when a colleague
+runs the matching, and nobody looks at it before. And a preparer who guesses a payment before the bank
+file is there can prepare an invoice for it, which posts when an approver runs the matching. The history
+names who imported the invoice and who ran the matching.
+
+## What keeps the server standing
+
+- **Files** are read in a process of their own (`importers/reader.py`). The operating system limits its
+  time and memory, so a file built to do harm is refused and nothing else happens. File and answer go
+  through pipes, not over the disk.
+- **Matching** counts its steps (`domain/effort.py`). A line that needs too many goes to the exceptions with
+  the reason, and so does the rest of a run that needs too many. Nothing such a line might have wanted is
+  matched by itself. The steps are counted and not timed, so the result is the same on every machine.
+- **Heavy work stands in line** (`web/limits.py`): three files, two matching runs and one report at a time.
+  Visitors take turns, and one visitor has one place at work.
+- **Limits count networks**: a whole /64 for IPv6. They hold for one address and for all together.
+- **The demo** gives every visitor a copy of the books (`web/shelf.py`). At most 60 copies, 8 for one
+  address, 20 MB each. A copy goes after an hour without a click, or after 10 minutes if others wait.
 
 ## Known limits
+
+- A statement with a day after today is refused. The program uses the date in UTC.
+- A PDF holds the first 300 rows of each list. The XLSX holds all of them.
 
 - The same line imported once as CSV and once as XML may have different texts, and so different
   fingerprints. The closing balance check then refuses the second file. It is not stored twice.

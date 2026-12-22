@@ -16,10 +16,12 @@ from ledgermatch.domain.errors import InvalidRequest, NotFound
 from ledgermatch.domain.money import Money, total
 from ledgermatch.domain.month_end import Month, MonthEndReport
 from ledgermatch.domain.records import Invoice
+from ledgermatch.domain.roles import Actor
 from ledgermatch.exports import pdf
 from ledgermatch.exports.pdf import report_to_pdf
 from ledgermatch.exports.xlsx import report_to_xlsx
 from ledgermatch.services import audit_log, ledger, lists, month_end, proof
+from ledgermatch.services.ledger import LedgerCheck
 from ledgermatch.services.lists import LineItem
 from ledgermatch.web.pages_review import blocked_for, day_for_locked, done_match, sheets_for
 from ledgermatch.web.site import (
@@ -266,16 +268,22 @@ def confirm_reopening(request: Request, month: str) -> Response:
 @router.get("/history")
 def history(request: Request, page_number: PageNumber = 1, check: int = 0) -> Response:
     actor = visitor_of(request).actor
+    totals, differs = _check_everything(request, actor) if check else (None, [])
     with reading(request) as conn:
         records = audit_log.read(conn, actor, limit=ROWS, offset=_offset(page_number))
         newest = audit_log.read(conn, actor, limit=1)
-        totals = ledger.check_ledger(conn, actor) if check else None
-        differs = proof.check_against_audit(conn, actor) if check else []
     pages = Pages(page_number, newest[0].seq if newest else 0)
     return page(
         request, "history.html", records=[(r, changes(r)) for r in records], pages=pages,
         proof=totals, problems=[*totals.problems, *differs] if totals else [],
     )  # fmt: skip
+
+
+def _check_everything(request: Request, actor: Actor) -> tuple[LedgerCheck, list[str]]:
+    """This reads all books, so it stands in line like a report."""
+    count_for_address(request, "check", site_of(request).reports_per_hour)
+    with site_of(request).report_turns.turn(in_line(request)), reading(request) as conn:
+        return ledger.check_ledger(conn, actor), proof.check_against_audit(conn, actor)
 
 
 def changes(record: AuditRecord) -> list[tuple[str, str, str]]:
