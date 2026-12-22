@@ -1,23 +1,23 @@
 Command: python scripts/measure_demo.py 40
 Date: 2026-12-22. The visitors and the server share one computer.
 
-40 visitors at once, each 27 requests in 42 s, with a pause of 0.5 s after each
+40 visitors at once, each 27 requests in 34 s, with a pause of 0.5 s after each
   refused or failed requests:      0
-  memory of the server:            121 MB at the start, 344 MB at most
+  memory of the server:            121 MB at the start, 339 MB at most
   disk:                            0.9 MB at the start, 71 MB at most
-  typical request (median):        111 ms
-  19 of 20 requests are below:     5592 ms
-  slowest request:                 6071 ms
+  typical request (median):        138 ms
+  19 of 20 requests are below:     4111 ms
+  slowest request:                 6064 ms
 
   request                     median   slowest
-  preview of a file          5248 ms   6071 ms
-  import                     5215 ms   6016 ms
-  sign in                     588 ms   5221 ms
-  history with the check      325 ms   1559 ms
-  report as XLSX              267 ms   1450 ms
-  run the matching            392 ms   1158 ms
-  report as PDF               429 ms   1060 ms
-  other pages                  60 ms    706 ms
-  accept                       36 ms    383 ms
-  upload                        9 ms    293 ms
+  sign in                     871 ms   6064 ms
+  preview of a file          4165 ms   5697 ms
+  run the matching            958 ms   2103 ms
+  report as PDF               893 ms   2059 ms
+  report as XLSX              869 ms   2053 ms
+  history with the check      812 ms   2038 ms
+  upload                       84 ms   1032 ms
+  other pages                  61 ms    755 ms
+  import                       60 ms    683 ms
+  accept                       41 ms    443 ms
   Reading a file adds a process of its own with at most 300 MB, three at once.

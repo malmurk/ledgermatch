@@ -37,7 +37,7 @@ CASES: list[tuple[str, str, list[Change]]] = [
     ("HOST matching: a line has a bounded cost", "test_a_line_that_needs_too_much_work",
      [("domain/effort.py", "        if self.line_steps > self.per_line:", "        if False:")]),
     ("HOST matching: a run has a bounded cost", "test_a_run_that_reaches_its_limit",
-     [("domain/effort.py", "        if self.run_steps > self.per_run:", "        if False:")]),
+     [("domain/effort.py", "        if self.is_over:", "        if False:")]),
     ("HOST matching: a line given up makes no other certain", "test_giving_up_on_one_line",
      [("domain/matcher.py", " and book.may_be_wanted_by_others(options[0]):", " and False:")]),
     ("HOST own invoice: an approver does not accept it", "test_an_approver_does_not_accept_a_match",

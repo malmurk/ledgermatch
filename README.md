@@ -130,8 +130,8 @@ for everybody. One address has 8 of the 60 places at most. When all are taken, t
 gives one up, down to two.
 
 With 40 visitors who all came in the same second and clicked twice a second, nothing was refused. The server
-took 344 MB, the disk 71 MB. A typical request took 111 ms, 95 of 100 were under 5.6 s, the slowest took
-6.1 s: all 40 opened their files at once and stood in line. The full output is in `docs/DEMO-LOAD.txt`.
+took 339 MB, the disk 71 MB. A typical request took 138 ms, 95 of 100 were under 4.2 s, the slowest took
+6.1 s: all 40 signed in and opened their files at once and stood in line. The full output is in `docs/DEMO-LOAD.txt`.
 
 ## Benchmark
 

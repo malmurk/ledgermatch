@@ -247,7 +247,7 @@ names who imported the invoice and who ran the matching.
   address, 20 MB each. A copy goes after an hour without a click, or after 10 minutes if others wait. If
   nobody was away that long, the address with the most copies gives up the one that was idle the longest,
   as long as it has more than two. Only a page of a signed-in person counts as a click. A copy answers 10
-  requests at once, and keeps the last file it read, so loading a preview again costs nothing.
+  requests at once, and keeps the last file it read, so loading a preview again does not read the file again.
 
 ## Known limits
 
