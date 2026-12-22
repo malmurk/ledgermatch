@@ -176,8 +176,8 @@ def _measure(count: int, pid: int, folder: Path) -> str:
         f"Command: python scripts/measure_demo.py {count}",
         f"Date: {datetime.now(UTC):%Y-%m-%d}. The visitors and the server share one computer.",
         "",
-        f"{count} visitors at once, each {len(everything) // count} requests in {lasted:.0f} s, "
-        f"with a pause of {PAUSE} s after each",
+        f"{count} visitors at once, each {len(everything) // count} requests in {lasted:.0f} s, with "
+        + f"a pause of {PAUSE} s after each",
         f"  refused or failed requests:      {len(wrong)}",
         f"  memory of the server:            {memory[0]:.0f} MB at the start, {max(memory):.0f} MB at most",
         f"  disk:                            {disk[0]:.1f} MB at the start, {max(disk):.0f} MB at most",
