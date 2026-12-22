@@ -10,11 +10,17 @@ from decimal import Decimal
 
 from sqlalchemy import Connection, func, or_, select, update
 
-from ledgermatch.domain.errors import AlreadyDecided, InvalidRequest, NotFound, PeriodLocked
+from ledgermatch.domain.errors import (
+    AlreadyDecided,
+    InvalidRequest,
+    NotAllowed,
+    NotFound,
+    PeriodLocked,
+)
 from ledgermatch.domain.journal import entry_for_match
 from ledgermatch.domain.money import Money, check_size
 from ledgermatch.domain.records import Account, Allocation, BankLine, Confidence, Proposal
-from ledgermatch.domain.roles import Actor, Permission, check_four_eyes
+from ledgermatch.domain.roles import Actor, Permission, Role, check_four_eyes
 from ledgermatch.services import audit_log
 from ledgermatch.services.audit_log import Event, now
 from ledgermatch.services.ledger import Seal, locked_through, reverse_match_entry
@@ -40,6 +46,7 @@ from ledgermatch.tables import (
     match_lines,
     match_parts,
     matches,
+    users,
 )
 
 # Where a person may send money. BANK, SALES and OPENING are never touched by a match.
@@ -70,6 +77,7 @@ class MatchView:
     lines: tuple[BankLine, ...]
     allocations: tuple[Allocation, ...]
     invoice_numbers: dict[int, str]
+    imported_by: dict[int, str]  # who imported each invoice
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,8 +172,9 @@ def load_views(conn: Connection, match_ids: Sequence[int]) -> list[MatchView]:
         lines[row.of_match].append(to_bank_line(row, currency[row.of_match]))
     parts: dict[int, list[Allocation]] = defaultdict(list)
     numbers: dict[int, dict[int, str]] = defaultdict(dict)
+    importers: dict[int, dict[int, str]] = defaultdict(dict)
     part_query = (
-        select(match_parts, invoices.c.number)
+        select(match_parts, invoices.c.number, invoices.c.imported_by)
         .join_from(match_parts, invoices, invoices.c.id == match_parts.c.invoice_id, isouter=True)
         .where(match_parts.c.match_id.in_(match_ids))
         .order_by(match_parts.c.id)
@@ -174,6 +183,7 @@ def load_views(conn: Connection, match_ids: Sequence[int]) -> list[MatchView]:
         parts[row.match_id].append(to_allocation(row, currency[row.match_id]))
         if row.invoice_id is not None:
             numbers[row.match_id][row.invoice_id] = row.number
+            importers[row.match_id][row.invoice_id] = row.imported_by
     views = {
         head.id: MatchView(
             id=head.id,
@@ -189,6 +199,7 @@ def load_views(conn: Connection, match_ids: Sequence[int]) -> list[MatchView]:
             lines=tuple(lines[head.id]),
             allocations=tuple(parts[head.id]),
             invoice_numbers=numbers[head.id],
+            imported_by=importers[head.id],
         )
         for head in heads
     }
@@ -289,8 +300,31 @@ def _read_part(conn: Connection, part: PartRequest, currency: str) -> Allocation
     return Allocation(account, amount, invoice.id)
 
 
+def why_not_approve(conn: Connection, actor: Actor, match: MatchView) -> tuple[str, str]:
+    """Why this approver must leave the match to somebody else, and who can accept it.
+
+    Both are empty if nothing stands in the way. An invented invoice looks like a real one to
+    the rules, so whoever imported an invoice must not be the one who lets it take money.
+    """
+    own = [match.invoice_numbers[i] for i, who in match.imported_by.items() if who == actor.name]
+    if match.proposed_by == actor.name:
+        why = "You put this forward yourself."
+    elif own:
+        why = f"You imported {own[0]} yourself."
+    else:
+        return "", ""
+    barred = {actor.name, match.proposed_by, *match.imported_by.values()}
+    approvers = select(users.c.name).where(users.c.role == Role.APPROVER.value)
+    names = conn.execute(approvers.order_by(users.c.name)).scalars()
+    can = [name for name in names if name not in barred]
+    if not can:
+        return why, "Another approver must accept it. There is none yet who can, so add one."
+    return why, f"Another approver must accept it: {' or '.join(can[:4])}."
+
+
 def approve(conn: Connection, actor: Actor, match_id: int, posted_on: date | None = None) -> None:
-    """Post a proposal to the ledger. Nobody approves what they put forward themselves.
+    """Post a proposal to the ledger. Nobody approves what they put forward themselves, and
+    nobody approves a match on an invoice that they imported themselves.
 
     The entry gets the date of the bank line. If that month is locked, give a day in an open
     month, not later than today.
@@ -299,6 +333,9 @@ def approve(conn: Connection, actor: Actor, match_id: int, posted_on: date | Non
     match = get_match(conn, actor, match_id)
     _must_be(match, SUGGESTED, PROPOSED)
     check_four_eyes(match.proposed_by, actor.name, "put this match forward")
+    why, who_can = why_not_approve(conn, actor, match)
+    if why:
+        raise NotAllowed(f"{why} {who_can}")
     day = _entry_day(conn, max(line.booked_on for line in match.lines), posted_on)
     ready = ReadyMatch(
         match.id,

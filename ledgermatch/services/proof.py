@@ -8,15 +8,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from itertools import groupby
 
-from sqlalchemy import Connection, func, select
+from sqlalchemy import Connection, Select, func, select
 
 from ledgermatch.domain.audit import AuditRecord
+from ledgermatch.domain.journal import EntryKind
+from ledgermatch.domain.records import Account
 from ledgermatch.domain.roles import Actor, Permission
 from ledgermatch.services import audit_log, ledger
-from ledgermatch.tables import bank_lines, invoices, matches, period_locks, statements
+from ledgermatch.tables import (
+    bank_lines,
+    invoices,
+    journal_entries,
+    match_lines,
+    match_parts,
+    matches,
+    period_locks,
+    postings,
+    statements,
+)
 
 
 def check_against_audit(conn: Connection, actor: Actor) -> list[str]:
@@ -136,8 +149,9 @@ def _check_locks(conn: Connection, records: Sequence[AuditRecord]) -> list[str]:
     for r in records:
         month = r.subject.removeprefix("month ")
         if r.action == "lock month":
-            if expected and expected[-1][5] is None:
-                expected[-1][4] = None  # an open request ends with the next lock
+            for lock in expected:
+                if lock[5] is None:
+                    lock[4] = None  # a request to reopen an earlier month ends with this lock
             day = r.after["locked_through"]
             expected.append([month, day, r.actor, r.after.get("report"), None, None])
         elif r.action == "ask to reopen month" and expected:
@@ -171,6 +185,13 @@ def _check_matches(conn: Connection, records: Sequence[AuditRecord]) -> list[str
         who = proposed if status[match_id] == "proposed" else decided
         who[match_id] = record.actor
     problems = []
+    posted, parts = _posted_parts(conn), _stored_parts(conn)
+    lines = _lines_by_match(conn)
+    for record in records:
+        if record.action in ("approve", "match automatically") and "lines" in record.after:
+            match_id = int(record.subject.removeprefix("match "))
+            if lines.get(match_id, []) != sorted(record.after["lines"]):  # type: ignore[call-overload]
+                parts.pop(match_id, None)
     for row in conn.execute(select(matches).order_by(matches.c.id)):
         says = status.pop(row.id, "")
         # The rules may close their own suggestions without a record. Nothing else may happen.
@@ -183,8 +204,50 @@ def _check_matches(conn: Connection, records: Sequence[AuditRecord]) -> list[str
         )
         if not (right_status and right_people):
             problems.append(f"Match {row.id} differs from what the audit trail says")
+        if row.id in posted and parts.get(row.id) != posted[row.id]:
+            problems.append(f"The parts or bank lines of match {row.id} were changed")
     problems += [f"Match {i} is missing" for i in status]
     return problems
+
+
+type _Part = tuple[str, int, int]  # account, amount, invoice or 0
+
+
+def _posted_parts(conn: Connection) -> dict[int, list[_Part]]:
+    """What the ledger entry of each match says. The entries themselves are sealed."""
+    query = (
+        select(
+            journal_entries.c.match_id,
+            postings.c.account,
+            (-postings.c.amount_minor).label("amount_minor"),
+            postings.c.invoice_id,
+        )
+        .join(journal_entries, journal_entries.c.id == postings.c.entry_id)
+        .where(
+            journal_entries.c.kind == EntryKind.MATCH.value,
+            postings.c.account != Account.UNMATCHED.value,
+        )
+    )
+    return _grouped(conn, query)
+
+
+def _stored_parts(conn: Connection) -> dict[int, list[_Part]]:
+    of = match_parts.c
+    return _grouped(conn, select(of.match_id, of.account, of.amount_minor, of.invoice_id))
+
+
+def _grouped(conn: Connection, query: Select[tuple[object, ...]]) -> dict[int, list[_Part]]:
+    found: dict[int, list[_Part]] = defaultdict(list)
+    for row in conn.execute(query):
+        found[row.match_id].append((row.account, int(row.amount_minor), row.invoice_id or 0))
+    return {match_id: sorted(parts) for match_id, parts in found.items()}
+
+
+def _lines_by_match(conn: Connection) -> dict[int, list[int]]:
+    found: dict[int, list[int]] = defaultdict(list)
+    for row in conn.execute(select(match_lines).order_by(match_lines.c.bank_line_id)):
+        found[row.match_id].append(row.bank_line_id)
+    return found
 
 
 def newest_line_id(conn: Connection) -> int:

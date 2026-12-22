@@ -46,9 +46,9 @@ def sheets_for(
     return [build_sheet(match, known, largest) for match in matches]
 
 
-def is_own(request: Request, match: MatchView) -> bool:
-    """True if the four-eyes rule will refuse this person. The service checks it again."""
-    return match.proposed_by == visitor_of(request).actor.name
+def blocked_for(request: Request, conn: Connection, match: MatchView) -> tuple[str, str]:
+    """Why the four-eyes rule will refuse this person, and who can. Empty if it will not."""
+    return review.why_not_approve(conn, visitor_of(request).actor, match)
 
 
 def day_for_locked(conn: Connection, match: MatchView) -> date | None:
@@ -105,10 +105,11 @@ def review_line(request: Request, line_id: int, answer: int = 0, done: int = 0) 
             unused = [i for i in owed if i.id not in used]
         said = done_match(conn, actor, done)
         open_day = day_for_locked(conn, chosen.match) if chosen else None
+        blocked = blocked_for(request, conn, chosen.match) if chosen else ("", "")
     return page(
         request, "review.html", item=item, sheets=sheets, chosen=chosen, answer=answer,
         place=place, queue=queue, queue_start=start, jumps=jumps, unused=unused, done=said,
-        open_day=open_day, blocked=chosen is not None and is_own(request, chosen.match),
+        open_day=open_day, blocked=blocked,
     )  # fmt: skip
 
 

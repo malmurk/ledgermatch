@@ -7,7 +7,7 @@
 <table class="sheet inv"><thead><tr><th class="w">Role</th><th class="st">May do</th></tr></thead><tbody>
 <tr><td class="w"><b>Viewer</b></td><td class="st">Reads everything, changes nothing</td></tr>
 <tr><td class="w"><b>Preparer</b></td><td class="st">Imports files, runs the matching, puts matches forward, rejects</td></tr>
-<tr><td class="w"><b>Approver</b></td><td class="st">Also accepts, undoes, locks months and reopens them with a second approver. Never accepts what they put forward themselves</td></tr>
+<tr><td class="w"><b>Approver</b></td><td class="st">Also accepts, undoes, locks months and reopens them with a second approver. Never accepts what they put forward themselves, or a match on an invoice they imported themselves</td></tr>
 <tr><td class="w"><b>Administrator</b></td><td class="st">Adds people and resets passwords. Decides about no match and no month</td></tr></tbody></table>
 {% if visitor.can_manage %}
 <h2>Who is here</h2><ul class="trail">{% for p in everybody %}<li><b>{{ p.name }}</b> {{ p.role.value }}</li>{% endfor %}</ul>

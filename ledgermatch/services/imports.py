@@ -130,6 +130,11 @@ def import_statement(
     check_size(statement.opening, statement.closing, *(line.amount for line in statement.lines))
     for day in (statement.first_day, statement.last_day, *(x.booked_on for x in statement.lines)):
         check_day(day)
+    if statement.last_day > audit_log.today():
+        raise ImportRefused(
+            f"The statement goes to {statement.last_day}, which is in the future. "
+            "A bank only books days that have come"
+        )
     check_adds_up(statement)
     is_first = _check_opening(conn, account, statement)
 

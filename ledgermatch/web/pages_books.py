@@ -19,7 +19,7 @@ from ledgermatch.exports.pdf import report_to_pdf
 from ledgermatch.exports.xlsx import report_to_xlsx
 from ledgermatch.services import audit_log, ledger, lists, month_end, proof
 from ledgermatch.services.lists import LineItem
-from ledgermatch.web.pages_review import day_for_locked, done_match, is_own, sheets_for
+from ledgermatch.web.pages_review import blocked_for, day_for_locked, done_match, sheets_for
 from ledgermatch.web.site import (
     CheckedForm,
     PageNumber,
@@ -80,6 +80,7 @@ def bank_lines(
         opened = next((i for i in found.items if i.line.id == open), None)
         sheets = sheets_for(request, conn, opened.matches) if opened else []
         open_day = day_for_locked(conn, sheets[0].match) if sheets else None
+        blocked = blocked_for(request, conn, sheets[0].match) if sheets else ("", "")
         said = done_match(conn, actor, done)
         ids = [a.invoice_id for i in found.items for m in i.matches for a in m.allocations]
         invoices = lists.invoices_by_id(conn, actor, [i for i in ids if i is not None])
@@ -87,7 +88,7 @@ def bank_lines(
     return page(
         request, "lines.html", show=show, q=q, items=found.items, opened=opened, sheets=sheets,
         pages=Pages(page_number, found.total), done=said, ran=counts, books={i.line.id: books_side(i, invoices) for i in found.items},
-        open_day=open_day, blocked=bool(sheets) and is_own(request, sheets[0].match),
+        open_day=open_day, blocked=blocked,
     )  # fmt: skip
 
 

@@ -8,8 +8,10 @@ from decimal import Decimal
 
 from ledgermatch.domain.errors import CurrencyMismatch, InvalidRequest
 
-# Digits after the decimal point. Every currency not listed here has two.
-_DIGITS = {"JPY": 0, "KRW": 0, "ISK": 0, "VND": 0, "KWD": 3, "BHD": 3, "OMR": 3, "JOD": 3, "TND": 3}
+# Digits after the decimal point, from ISO 4217. Every currency not listed here has two.
+_WITHOUT_CENTS = "BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF".split()
+_THREE_DIGITS = "BHD IQD JOD KWD LYD OMR TND".split()
+_DIGITS = dict.fromkeys(_WITHOUT_CENTS, 0) | dict.fromkeys(_THREE_DIGITS, 3)
 
 
 _MOST_DIGITS = 20  # nothing real comes near, and Decimal still counts exactly here
