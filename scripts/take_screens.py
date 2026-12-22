@@ -152,7 +152,7 @@ def shoot_long_queue(page: Page, demo: Demo, base: str, width: int) -> None:
     from ledgermatch.services import imports, matching, month_end
 
     pat, ana = Actor("Pat", Role.PREPARER), Actor("Ana", Role.APPROVER)
-    day, database = date(2026, 12, 1), demo.site.database
+    day, database = date(2026, 12, 1), demo.shelf.newest().database
     names = [f"{a} {b}" for a in _FIRST for b in _SECOND][:500]
     new = [
         NewInvoice(f"INV-{300000 + 2 * n + k}", name, date(2026, 11, 1), eur(f"{100 + n}.00"))

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, delete, insert, select, update
+from sqlalchemy import Connection, delete, func, insert, select, update
 
 from ledgermatch.domain.errors import NotFound
 from ledgermatch.domain.roles import Permission
@@ -36,8 +36,12 @@ def keep(
     filename: str,
     content: bytes,
     options: Mapping[str, Any],
+    most_bytes: int = 0,
 ) -> str:
-    """Store a file for a while. Returns an id nobody can guess."""
+    """Store a file for a while. Returns an id nobody can guess.
+
+    With `most_bytes` all waiting files together stay below it: the oldest ones go first.
+    """
     who.actor.must_be_allowed_to(Permission.IMPORT)
     too_old = (datetime.now(UTC) - timedelta(hours=_HOURS)).isoformat(timespec="seconds")
     conn.execute(delete(uploads).where(uploads.c.created_at < too_old))
@@ -45,6 +49,14 @@ def keep(
     newest_first = mine.order_by(uploads.c.created_at.desc(), uploads.c.id)
     extra = conn.execute(newest_first).scalars().all()[_PER_PERSON - 1 :]
     conn.execute(delete(uploads).where(uploads.c.id.in_(extra)))
+    if most_bytes:
+        size, room = func.length(uploads.c.content), most_bytes - len(content)
+        for waiting in conn.execute(
+            select(uploads.c.id, size.label("size")).order_by(uploads.c.created_at.desc())
+        ).all():
+            room -= waiting.size
+            if room < 0:
+                conn.execute(delete(uploads).where(uploads.c.id == waiting.id))
     upload_id = secrets.token_urlsafe(32)
     row = {
         "id": upload_id,

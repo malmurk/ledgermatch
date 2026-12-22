@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -48,8 +49,13 @@ def is_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(found, bytes.fromhex(digest))
 
 
+# Each check takes 16 MB for a moment, so many sign-ins at once must stand in line.
+_FEW_AT_ONCE = threading.BoundedSemaphore(3)
+
+
 def _scrypt(password: str, salt: bytes, cost: int, block: int, parallel: int) -> bytes:
-    return hashlib.scrypt(password.encode(), salt=salt, n=cost, r=block, p=parallel)
+    with _FEW_AT_ONCE:
+        return hashlib.scrypt(password.encode(), salt=salt, n=cost, r=block, p=parallel)
 
 
 # Checked when the name does not exist, so that the answer takes as long as for a real name.

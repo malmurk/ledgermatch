@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 
 from fastapi import APIRouter, Request
+from sqlalchemy import Connection
 from starlette.responses import Response
 
 from ledgermatch.domain.audit import AuditRecord
@@ -15,6 +16,7 @@ from ledgermatch.domain.errors import InvalidRequest, NotFound
 from ledgermatch.domain.money import Money, total
 from ledgermatch.domain.month_end import Month, MonthEndReport
 from ledgermatch.domain.records import Invoice
+from ledgermatch.exports import pdf
 from ledgermatch.exports.pdf import report_to_pdf
 from ledgermatch.exports.xlsx import report_to_xlsx
 from ledgermatch.services import audit_log, ledger, lists, month_end, proof
@@ -24,9 +26,12 @@ from ledgermatch.web.site import (
     CheckedForm,
     PageNumber,
     account_of,
+    count_for_address,
     go,
+    in_line,
     page,
     reading,
+    site_of,
     text,
     visitor_of,
     writing,
@@ -150,31 +155,36 @@ def month_report(request: Request, month: str = "", locked: int = 0) -> Response
     can_reopen = latest is not None and latest.month == str(wanted)
     return page(
         request, "month.html", report=report, months=months, problems=report.problems(),
-        rows=report.rows(), parts=report.matched_parts(), most=_LONGEST_REPORT, locked=locked, refusal=refusal, earlier=earlier,
+        rows=report.rows(), parts=report.matched_parts(), most=_LONGEST_REPORT, pdf_most=pdf.MOST_ROWS, locked=locked, refusal=refusal, earlier=earlier,
         lock=latest if can_reopen else None, totals=totals,
     )  # fmt: skip
 
 
 @router.get("/month/{month}/report.{kind}")
 def download(request: Request, month: str, kind: str) -> Response:
-    wanted = Month.parse(month)
-    with reading(request) as conn:
-        report = month_end.build_report(
-            conn, visitor_of(request).actor, account_of(request), wanted
-        )
-    return _as_file(report, kind, f"ledgermatch-{wanted}")
+    actor, wanted = visitor_of(request).actor, Month.parse(month)
+
+    def load(conn: Connection) -> MonthEndReport:
+        return month_end.build_report(conn, actor, account_of(request), wanted)
+
+    return _as_file(request, load, kind, f"ledgermatch-{wanted}")
 
 
 @router.get("/month/{month}/closed/{lock_id}/report.{kind}")
 def download_closed(request: Request, month: str, lock_id: int, kind: str) -> Response:
     """The report of a month that was closed and opened again, as it was when it was closed."""
     actor, wanted = visitor_of(request).actor, Month.parse(month)
-    with reading(request) as conn:
-        report = month_end.closed_report(conn, actor, wanted, lock_id, account_of(request))
-    return _as_file(report, kind, f"ledgermatch-{wanted}-closed-{lock_id}")
+
+    def load(conn: Connection) -> MonthEndReport:
+        return month_end.closed_report(conn, actor, wanted, lock_id, account_of(request))
+
+    return _as_file(request, load, kind, f"ledgermatch-{wanted}-closed-{lock_id}")
 
 
-def _as_file(report: MonthEndReport, kind: str, name: str) -> Response:
+def _as_file(
+    request: Request, load: Callable[[Connection], MonthEndReport], kind: str, name: str
+) -> Response:
+    """A report takes seconds and much memory, so they are made one after the other."""
     makers = {
         "pdf": (report_to_pdf, "application/pdf"),
         "xlsx": (
@@ -186,7 +196,12 @@ def _as_file(report: MonthEndReport, kind: str, name: str) -> Response:
         raise NotFound("The report comes as pdf or xlsx")
     make, media_type = makers[kind]
     headers = {"Content-Disposition": f'attachment; filename="{name}.{kind}"'}
-    return Response(make(report), media_type=media_type, headers=headers)
+    count_for_address(request, "report", site_of(request).reports_per_hour)
+    with site_of(request).report_turns.turn(in_line(request)):
+        with reading(request) as conn:
+            report = load(conn)
+        content = make(report)
+    return Response(content, media_type=media_type, headers=headers)
 
 
 @router.get("/month/{month}/lock")

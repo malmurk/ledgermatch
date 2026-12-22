@@ -15,7 +15,7 @@
 </head>
 <body hx-boost="true">
 <a class="skip" href="#main">Skip to the content</a>
-{% if site.is_demo %}<p class="demo">Demo with made-up data{% if site.demo_minutes %}<span>. It starts over every {{ site.demo_minutes }} minutes</span>{% endif %}</p>{% endif %}
+{% if site.is_demo %}<p class="demo">Demo with made-up data{% if site.demo_minutes %}<span>. These books are yours alone and go {{ site.demo_minutes }} minutes after your last click</span>{% endif %}</p>{% endif %}
 {% macro links() %}
 {% for href, words in (("/review", "Review"), ("/lines", "Bank lines"), ("/invoices", "Invoices"), ("/month", "Month-end"), ("/history", "History"), ("/import", "Import")) %}
 <a href="{{ href }}"{% if path.startswith(href) or (href == "/history" and path.startswith("/matches")) %} aria-current="page"{% endif %}>{{ words }}</a>

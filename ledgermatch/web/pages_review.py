@@ -20,6 +20,9 @@ from ledgermatch.web.sheet import Sheet, build_sheet
 from ledgermatch.web.site import (
     CheckedForm,
     account_of,
+    address_of,
+    count_for_address,
+    database_of,
     go,
     page,
     reading,
@@ -266,7 +269,9 @@ def save_change(request: Request, line_id: int, form: CheckedForm) -> Response:
 
 @router.post("/match")
 def run_matching(request: Request) -> Response:
-    settings = site_of(request).settings.matching
-    database, actor = site_of(request).database, visitor_of(request).actor
-    done = matching.run_matching(database, actor, account_of(request), settings)
+    """One run at a time in the same books. Two at once would only undo each other's work."""
+    site, actor, account = site_of(request), visitor_of(request).actor, account_of(request)
+    count_for_address(request, "match", site.runs_per_hour)
+    with site.matching_turns.turn(address_of(request) if site.is_demo else "office"):
+        done = matching.run_matching(database_of(request), actor, account, site.settings.matching)
     return go(f"/lines?ran={done.automatic}-{done.review}-{done.exceptions}")

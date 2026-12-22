@@ -10,7 +10,9 @@ from typing import Any
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Connection, create_engine, event, select
+from sqlalchemy.exc import OperationalError
 
+from ledgermatch.domain.errors import InvalidRequest
 from ledgermatch.tables import audit_head
 
 MIGRATIONS = Path(__file__).parent / "migrations"
@@ -56,9 +58,16 @@ class Database:
         then sees everything it did. If an exception or a crash ends the block early, the
         database takes back every change made in it.
         """
-        with self.engine.begin() as connection:
-            connection.execute(select(audit_head.c.id).with_for_update())
-            yield connection
+        try:
+            with self.engine.begin() as connection:
+                connection.execute(select(audit_head.c.id).with_for_update())
+                yield connection
+        except OperationalError as error:
+            if "disk is full" not in str(error.orig):
+                raise
+            raise InvalidRequest("There is no room left in these books. Nothing was stored") from (
+                error
+            )
 
 
 def _prepare_sqlite(connection: Any, _record: Any) -> None:

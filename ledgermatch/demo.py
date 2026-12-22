@@ -1,4 +1,4 @@
-"""The demo: made-up people, invoices and bank lines, and a clean start every hour.
+"""The demo: made-up people, invoices and bank lines, and a copy of them for every visitor.
 
 All names are invented. Most lines come from the benchmark generator with another seed. The
 hand-written ones show the cases a visitor should meet first.
@@ -6,7 +6,9 @@ hand-written ones show the cases a visitor should meet first.
 
 from __future__ import annotations
 
+import contextlib
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -14,12 +16,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from typing import IO
 
 from sqlalchemy import Connection
 
 from ledgermatch.bench.generator import CURRENCY, PROCESSOR, generate
 from ledgermatch.database import Database
-from ledgermatch.domain.errors import LedgermatchError
 from ledgermatch.domain.money import Money, total
 from ledgermatch.domain.month_end import Month
 from ledgermatch.domain.records import MatchSettings
@@ -29,6 +31,7 @@ from ledgermatch.importers.csv_statement import ColumnProfile
 from ledgermatch.importers.invoices import NewInvoice
 from ledgermatch.services import imports, matching, month_end, review, sign_in, users
 from ledgermatch.settings import Settings
+from ledgermatch.web.shelf import Shelf
 from ledgermatch.web.site import DemoPerson, Site, demo_settings
 
 PEOPLE = (
@@ -285,51 +288,77 @@ def _camt053(opening: Money) -> str:
 
 
 class Demo:
-    """Builds the demo once, and gives the site a fresh copy whenever it starts over."""
+    """Builds the demo once. Every visitor then gets a copy, see web/shelf.py."""
 
     def __init__(self, folder: Path, minutes: int, *, secure: bool = False) -> None:
-        self.folder, self.minutes = folder, minutes
-        self._copies = 0
-        self._template = folder / "template.db"
+        template = folder / "template.db"
         matching_settings = MatchSettings(fee_schedules=(PROCESSOR,))
         settings = demo_settings(Settings(matching=matching_settings))
-        first = Database(f"sqlite:///{self._template}")
-        first.upgrade()
-        samples = build(first, settings)
-        with first.engine.connect() as conn:  # put everything into the one file
+        pattern = Database(f"sqlite:///{template}")
+        pattern.upgrade()
+        samples = build(pattern, settings)
+        with pattern.engine.connect() as conn:  # put everything into the one file
             conn.exec_driver_sql("COMMIT")
             conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
             conn.exec_driver_sql("BEGIN")
-        first.engine.dispose()
+        pattern.engine.dispose()
+        self.shelf = Shelf(template, folder, minutes)
         self.site = Site(
-            self._copy(), settings, secure=secure, demo_people=PEOPLE, demo_minutes=minutes,
-            samples=samples, uploads_per_hour=30,
+            pattern, settings, secure=secure, demo_people=PEOPLE, demo_minutes=minutes,
+            samples=samples, shelf=self.shelf, uploads_per_hour=30, runs_per_hour=60,
+            reports_per_hour=40, sign_ins_per_hour=60, most_people=12,
+            most_waiting_bytes=6_000_000,
         )  # fmt: skip
 
-    def _copy(self) -> Database:
-        self._copies += 1
-        path = self.folder / f"demo-{self._copies}.db"
-        shutil.copy(self._template, path)
-        return Database(f"sqlite:///{path}")
-
     def start_over(self) -> None:
-        """New requests get the fresh copy. Old copies go when nobody reads them any more."""
-        old, self.site.database = self.site.database, self._copy()
-        old.engine.dispose()
-        for number in range(1, self._copies - 1):
-            for ending in ("", "-wal", "-shm"):
-                try:
-                    (self.folder / f"demo-{number}.db{ending}").unlink(missing_ok=True)
-                except OSError:
-                    continue  # still open somewhere, the next round removes it
+        """Take all copies away, so that everybody begins with fresh books."""
+        self.shelf.start_over()
 
     def keep_fresh(self, stop: threading.Event) -> None:
         """Runs in its own thread until `stop` is set."""
-        while not stop.wait(self.minutes * 60):
-            try:
-                self.start_over()
-            except (OSError, LedgermatchError) as error:
-                print(f"The demo could not start over: {error}")
+        while not stop.wait(min(60, self.site.demo_minutes * 60)):
+            self.shelf.clear_out()
+
+    def close(self) -> None:
+        self.shelf.start_over()
+        self.site.database.engine.dispose()
+
+
+# The folder of a running demo. The operating system lets go of the lock when the program ends,
+# however it ends, so a folder whose lock is free was left behind.
+_LOCK = "ledgermatch-demo.lock"
+FOLDER_PREFIX = "ledgermatch-"
+
+
+@contextmanager
+def demo_folder(parent: Path | None = None) -> Iterator[Path]:
+    """A new folder that goes at the end. First it removes the folders of demos that were killed."""
+    parent = parent or Path(tempfile.gettempdir())
+    for lock in parent.glob(f"{FOLDER_PREFIX}*/{_LOCK}"):
+        with contextlib.suppress(OSError):
+            with lock.open("r+b") as file:
+                _lock_or_fail(file)
+            shutil.rmtree(lock.parent)
+    with (
+        tempfile.TemporaryDirectory(
+            prefix=FOLDER_PREFIX, dir=parent, ignore_cleanup_errors=True
+        ) as name,
+        (Path(name) / _LOCK).open("wb") as file,
+    ):
+        _lock_or_fail(file)
+        yield Path(name)
+
+
+def _lock_or_fail(file: IO[bytes]) -> None:
+    """Raises OSError if another program holds the lock."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 @contextmanager
@@ -357,4 +386,4 @@ def running_demo() -> Iterator[tuple[Demo, str]]:
         finally:
             server.should_exit = True
             thread.join(timeout=10)
-            demo.site.database.engine.dispose()
+            demo.close()

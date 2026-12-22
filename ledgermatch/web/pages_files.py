@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
-from decimal import Decimal
+from dataclasses import asdict
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -13,19 +13,26 @@ from sqlalchemy import Connection
 from starlette.datastructures import UploadFile
 from starlette.responses import Response
 
-from ledgermatch.domain.errors import ImportRefused, LedgermatchError, NotFound
+from ledgermatch.domain.errors import (
+    ImportRefused,
+    LedgermatchError,
+    NotFound,
+    ServerBusy,
+    TooManyAttempts,
+)
 from ledgermatch.domain.money import Money
 from ledgermatch.domain.statement import Statement
-from ledgermatch.importers.camt053 import read_camt053
-from ledgermatch.importers.csv_statement import ColumnProfile, parse_number, read_csv_statement
-from ledgermatch.importers.invoices import NewInvoice, read_invoices
-from ledgermatch.services import imports, lists, sign_in, uploads
+from ledgermatch.importers.csv_statement import ColumnProfile, parse_number
+from ledgermatch.importers.reader import Content, Limits, read_file
+from ledgermatch.services import audit_log, imports, lists, sign_in, uploads
 from ledgermatch.services.imports import ImportResult
 from ledgermatch.services.uploads import Upload
 from ledgermatch.web.site import (
     CheckedForm,
     account_of,
+    count_for_address,
     go,
+    in_line,
     page,
     reading,
     site_of,
@@ -53,14 +60,6 @@ _GUESSES = {
     "balance": ("balance", "saldo", "running balance"),
     "bank_id": ("bank id", "transaction id", "id"),
 }
-
-
-@dataclass(frozen=True, slots=True)
-class Content:
-    """A file after reading: either statements or invoices."""
-
-    statements: tuple[Statement, ...] = ()
-    invoices: tuple[NewInvoice, ...] = ()
 
 
 class _OnlyLooking(Exception):
@@ -106,16 +105,17 @@ def upload(request: Request, form: CheckedForm) -> Response:
     allowed = (".csv", ".xml") if kind == "statement" else (".csv", ".xlsx")
     if not file.filename.lower().endswith(allowed):
         raise ImportRefused(f"This needs a file that ends in {' or '.join(allowed)}")
-    address = request.client.host if request.client else ""
     options: dict[str, Any] = {}
     if kind == "statement":
         options["account"] = account_of(request)
+    count_for_address(request, "upload", site.uploads_per_hour)
     with writing(request) as conn:
-        sign_in.count_attempt(conn, f"upload {address}", site.uploads_per_hour, minutes=60)
         profile = text(form, "profile")
         if profile and profile != NEW_FORMAT:
             options["profile"] = asdict(imports.get_profile(conn, visitor.actor, profile))
-        upload_id = uploads.keep(conn, visitor.session, kind, file.filename, content, options)
+        upload_id = uploads.keep(
+            conn, visitor.session, kind, file.filename, content, options, site.most_waiting_bytes
+        )
     return go(f"/import/{upload_id}")
 
 
@@ -127,21 +127,35 @@ def preview(request: Request, upload_id: str, columns: int = 0) -> Response:
     needs_columns = file.kind == "statement" and file.filename.lower().endswith(".csv")
     if needs_columns and ("profile" not in file.options or columns):
         return _columns_page(request, file)
-    content, said, results = Content(), "", []
+    content, said, results, old_start = Content(), "", [], None
     try:
         content = _read(request, file)
         with writing(request) as conn:
+            old_start = _far_back(conn, request, file, content)
             results = _store(request, conn, file, content)
             raise _OnlyLooking
     except _OnlyLooking:
         pass
+    except (ServerBusy, TooManyAttempts):
+        raise  # nothing is wrong with the file
     except LedgermatchError as error:
         said = str(error)
     return page(
         request, "preview.html", 422 if said else 200, file=file, content=content, said=said,
         results=results, new=sum(r.new for r in results), known=sum(r.already_there for r in results),
         moved=[_moved(s) for s in content.statements], can_change_columns=needs_columns,
+        old_start=old_start,
     )  # fmt: skip
+
+
+def _far_back(conn: Connection, request: Request, file: Upload, content: Content) -> date | None:
+    """The first day of a first statement that is years old, which is often a slip in the year."""
+    if not content.statements:
+        return None
+    actor, account = visitor_of(request).actor, file.options["account"]
+    first = min(s.first_day for s in content.statements)
+    is_old = first < audit_log.today() - timedelta(days=730)
+    return first if is_old and not lists.recent_statements(conn, actor, account) else None
 
 
 def _moved(statement: Statement) -> Money:
@@ -152,22 +166,13 @@ def _moved(statement: Statement) -> Money:
 
 
 def _read(request: Request, file: Upload) -> Content:
-    settings = site_of(request).settings
-    if file.kind == "invoices":
-        rows = read_invoices(file.content, file.filename, max_rows=settings.max_rows)
-        return Content(invoices=tuple(rows))
-    if file.filename.lower().endswith(".xml"):
-        return Content(tuple(read_camt053(file.content, max_rows=settings.max_rows)))
-    account = file.options["account"]
-    currency = dict(visitor_of(request).accounts)[account]
-    opening, closing = file.options.get("opening"), file.options.get("closing")
-    statement = read_csv_statement(
-        file.content, ColumnProfile(**file.options["profile"]), currency,
-        max_rows=settings.max_rows,
-        opening=Decimal(opening) if opening else None,
-        closing=Decimal(closing) if closing else None,
-    )  # fmt: skip
-    return Content((statement,))
+    settings, options = site_of(request).settings, file.options
+    more = {name: options.get(name) for name in ("profile", "opening", "closing")}
+    if file.kind == "statement":
+        more["currency"] = dict(visitor_of(request).accounts)[options["account"]]
+    limits = Limits(settings.max_rows, settings.max_read_seconds, settings.max_read_memory_mb)
+    with site_of(request).reading_turns.turn(in_line(request)):
+        return read_file(file.kind, file.filename, file.content, limits, **more)
 
 
 def _store(

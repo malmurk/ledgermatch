@@ -6,11 +6,14 @@ from fastapi import APIRouter, Request
 from starlette.datastructures import FormData
 from starlette.responses import Response
 
-from ledgermatch.domain.errors import InvalidRequest, NotAllowed
+from ledgermatch.domain.errors import InvalidRequest, NotAllowed, NotFound
 from ledgermatch.domain.roles import Role
 from ledgermatch.services import sign_in, users
 from ledgermatch.web.site import (
     CheckedForm,
+    address_of,
+    count_for_address,
+    database_of,
     go,
     page,
     reading,
@@ -30,8 +33,8 @@ def start(request: Request) -> Response:
 
 
 @router.get("/sign-in")
-def sign_in_form(request: Request, next: str = "/review") -> Response:
-    return page(request, "sign_in.html", next=safe_path(next, "/review"))
+def sign_in_form(request: Request, next: str = "/review", gone: str = "") -> Response:
+    return page(request, "sign_in.html", next=safe_path(next, "/review"), gone=gone)
 
 
 @router.post("/sign-in")
@@ -39,9 +42,11 @@ def do_sign_in(request: Request, form: CheckedForm) -> Response:
     site = site_of(request)
     target = safe_path(text(form, "next"), "/review")
     name, password = text(form, "name")[:100], form.get("password")
-    address = request.client.host if request.client else ""
     password = password if isinstance(password, str) else ""
-    token = sign_in.sign_in(site.database, name, password, address)
+    count_for_address(request, "sign in", site.sign_ins_per_hour)
+    token = None
+    if _has_books(request, name, password):
+        token = sign_in.sign_in(database_of(request), name, password, address_of(request))
     if token is None:
         said = "This name and password do not fit together."
         return page(request, "sign_in.html", 401, next=target, name=name, said=said)
@@ -50,7 +55,27 @@ def do_sign_in(request: Request, form: CheckedForm) -> Response:
         site.cookie, token, max_age=sign_in.SESSION_HOURS * 3600,
         httponly=True, samesite="lax", secure=site.secure, path="/",
     )  # fmt: skip
+    if site.shelf is not None:
+        # This one stays when a person signs out, so that the next one works in the same books.
+        answer.set_cookie(
+            site.books_cookie, request.state.books.token, max_age=sign_in.SESSION_HOURS * 3600,
+            httponly=True, samesite="lax", secure=site.secure, path="/",
+        )  # fmt: skip
     return answer
+
+
+def _has_books(request: Request, name: str, password: str) -> bool:
+    """In the demo the first sign-in of a visitor starts their books. Only the demo people can
+    be in fresh books, so nobody else gets any.
+    """
+    site = site_of(request)
+    if site.shelf is None or request.state.books is not None:
+        return True
+    if not any((p.name, p.password) == (name, password) for p in site.demo_people):
+        return False
+    count_for_address(request, "new books", site.new_books_per_hour)
+    request.state.books = site.shelf.start(address_of(request))
+    return True
 
 
 @router.post("/sign-out")
@@ -86,7 +111,10 @@ def add_person(request: Request, form: CheckedForm) -> Response:
         role = Role(text(form, "role"))
     except ValueError:
         raise InvalidRequest("Choose viewer, preparer, approver or administrator") from None
+    most = site_of(request).most_people
     with writing(request) as conn:
+        if most and len(users.list_users(conn, actor)) >= most:
+            raise InvalidRequest(f"The demo has room for {most} people")
         added = users.add_user(conn, actor, text(form, "name"), role)
         link = sign_in.reset_password(conn, actor, added.name)
     return _link_page(request, added.name, link)
@@ -114,8 +142,14 @@ def _not_a_demo_person(request: Request, name: str) -> None:
         raise NotAllowed("The passwords of the demo people stay as they are")
 
 
+def _check_same_browser(request: Request) -> None:
+    if site_of(request).shelf is not None and request.state.books is None:
+        raise NotFound("In the demo this link works only in the browser where it was made")
+
+
 @router.get("/set-password")
 def choose_password_form(request: Request, link: str = "") -> Response:
+    _check_same_browser(request)
     with reading(request) as conn:
         name = sign_in.owner_of_link(conn, link)
     return page(request, "set_password.html", link=link, name=name)
@@ -123,7 +157,9 @@ def choose_password_form(request: Request, link: str = "") -> Response:
 
 @router.post("/set-password")
 def choose_password(request: Request, form: CheckedForm) -> Response:
-    sign_in.use_link(site_of(request).database, text(form, "link"), _password(form, "password"))
+    _check_same_browser(request)
+    count_for_address(request, "sign in", site_of(request).sign_ins_per_hour)
+    sign_in.use_link(database_of(request), text(form, "link"), _password(form, "password"))
     return go("/sign-in")
 
 
@@ -135,7 +171,8 @@ def change_password(request: Request, form: CheckedForm) -> Response:
         raise NotAllowed("Nobody can set the password of somebody else")
     _not_a_demo_person(request, actor.name)
     old, new = _password(form, "old"), _password(form, "password")
-    sign_in.change_password(site_of(request).database, actor, old, new)
+    count_for_address(request, "sign in", site_of(request).sign_ins_per_hour)
+    sign_in.change_password(database_of(request), actor, old, new)
     return go("/sign-in")
 
 

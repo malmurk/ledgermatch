@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ledgermatch.domain import errors
 from ledgermatch.web import pages_books, pages_files, pages_people, pages_review
+from ledgermatch.web.shelf import Shelf
 from ledgermatch.web.site import HERE, SignInNeeded, Site, checked_form, go, page
 
 _HEADERS = {
@@ -34,6 +35,7 @@ _STATUS: dict[type[Exception], int] = {
     errors.AlreadyDecided: 409,
     errors.PeriodLocked: 409,
     errors.TooManyAttempts: 429,
+    errors.ServerBusy: 503,
 }
 _TITLES = {
     403: "This is not allowed",
@@ -42,6 +44,7 @@ _TITLES = {
     413: "This file is too large",
     422: "This does not work yet",
     429: "Too many tries",
+    503: "No room right now",
 }
 
 
@@ -88,12 +91,33 @@ class SizeLimit:
         await self.app(scope, counted if scope["type"] == "http" else receive, send)
 
 
+class OwnBooks:
+    """In the demo: finds the books of this visitor, and gives them back after the answer."""
+
+    def __init__(self, app: ASGIApp, shelf: Shelf, cookie: str) -> None:
+        self.app, self.shelf, self.cookie = app, shelf, cookie
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"].startswith("/static/"):
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+        request.state.books = self.shelf.take(request.cookies.get(self.cookie, ""))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if request.state.books is not None:  # also the ones that this request started
+                self.shelf.give_back(request.state.books)
+
+
 def create_app(site: Site) -> FastAPI:
     app = FastAPI(
         title="Ledgermatch", docs_url=None, redoc_url=None, openapi_url=None,
         dependencies=[Depends(checked_form)],
     )  # fmt: skip
     app.state.site = site
+    if site.shelf is not None:
+        app.add_middleware(OwnBooks, shelf=site.shelf, cookie=site.books_cookie)
     app.add_middleware(SizeLimit, site=site)
     app.add_middleware(SecurityHeaders, site=site)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -108,6 +132,9 @@ def create_app(site: Site) -> FastAPI:
 
     @app.exception_handler(SignInNeeded)
     def sign_in_needed(request: Request, error: Exception) -> Response:
+        had_books = site.shelf is not None and site.books_cookie in request.cookies
+        if had_books and request.state.books is None:
+            return go("/sign-in?gone=1")
         if request.method != "GET" or request.url.path == "/":
             return go("/sign-in")
         query = f"?{request.url.query}" if request.url.query else ""

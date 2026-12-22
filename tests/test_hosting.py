@@ -293,5 +293,3 @@ def test_currencies_without_cents() -> None:
     assert Money.of("1000", "CLP").to_minor() == 1000
     with pytest.raises(ValueError, match="more decimals"):
         Money.of("10.50", "XOF")
-
-

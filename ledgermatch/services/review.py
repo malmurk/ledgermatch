@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
@@ -77,7 +77,7 @@ class MatchView:
     lines: tuple[BankLine, ...]
     allocations: tuple[Allocation, ...]
     invoice_numbers: dict[int, str]
-    imported_by: dict[int, str]  # who imported each invoice
+    imported_by: dict[int, str] = field(default_factory=dict)  # who imported each invoice
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,6 +10,7 @@
 {% else %}
 <h1>{% if new %}{{ "{:,}".format(new) }} new {{ "invoice" if file.kind == "invoices" else "bank line" }}{{ "s" if new != 1 }}{% else %}Nothing new in this file{% endif %}</h1>
 <p class="lead">{{ file.filename }}{% if file.options.account %} for {{ file.options.account }}{% endif %}. {% if known %}{{ "{:,}".format(known) }} {{ "is" if known == 1 else "are" }} there already and will not be added twice. {% endif %}Nothing is stored yet.</p>
+{% if old_start %}<p class="wrong" role="alert"><b>Is the year right?</b> This is the first statement of the account, and it starts on {{ old_start|day }}. Months are locked in order, one by one, from there to today.</p>{% endif %}
 {% endif %}
 {% for s in content.statements %}
 <dl class="check{% if said %} doubt{% endif %}"><div><dt>Opening balance, {{ s.first_day|day }}</dt><dd class="num">{{ s.opening|money }}</dd></div><div><dt>{{ "{:,}".format(s.lines|length) }} lines</dt><dd class="num">{{ moved[loop.index0]|money }}</dd></div><div class="end"><dt>Closing balance on the statement, {{ s.last_day|day }}{% if not said %}<span>It adds up, to the cent</span>{% endif %}</dt><dd class="num">{{ s.closing|money }}</dd></div></dl>

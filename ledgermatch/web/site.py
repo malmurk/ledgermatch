@@ -25,6 +25,8 @@ from ledgermatch.services import imports, lists, sign_in
 from ledgermatch.services.sign_in import Session
 from ledgermatch.settings import Settings
 from ledgermatch.web import words
+from ledgermatch.web.limits import Limits, Turns, network_of
+from ledgermatch.web.shelf import Books, Shelf
 
 HERE = Path(__file__).parent
 PUBLIC_PATHS = ("/sign-in", "/set-password", "/healthz")
@@ -39,7 +41,7 @@ class DemoPerson:
 
 @dataclass(slots=True)
 class Site:
-    """`database` is replaced when the demo starts over. Everything else stays."""
+    """In the demo `shelf` holds the books of the visitors, and `database` is only their pattern."""
 
     database: Database
     settings: Settings
@@ -47,7 +49,20 @@ class Site:
     demo_people: Sequence[DemoPerson] = ()  # filled only in the demo
     demo_minutes: int = 0
     samples: dict[str, bytes] = field(default_factory=dict)
+    # How often one address may do something in an hour. All together may do it 20 times as often.
     uploads_per_hour: int = 200
+    runs_per_hour: int = 200
+    reports_per_hour: int = 200
+    sign_ins_per_hour: int = 200
+    new_books_per_hour: int = 20
+    most_people: int = 0  # 0 is without a limit
+    most_waiting_bytes: int = 0
+    shelf: Shelf | None = None
+    limits: Limits = field(default_factory=Limits)
+    # One line for each kind of heavy work. Together they leave most threads to the pages.
+    reading_turns: Turns = field(default_factory=lambda: Turns(2, 10))
+    matching_turns: Turns = field(default_factory=lambda: Turns(2, 6))
+    report_turns: Turns = field(default_factory=lambda: Turns(1, 6))
 
     @property
     def is_demo(self) -> bool:
@@ -56,6 +71,10 @@ class Site:
     @property
     def cookie(self) -> str:
         return "__Host-session" if self.secure else "session"
+
+    @property
+    def books_cookie(self) -> str:
+        return "__Host-books" if self.secure else "books"
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +120,30 @@ def site_of(request: Request) -> Site:
     return site
 
 
+def database_of(request: Request) -> Database:
+    """The books behind this request. In the demo these are the visitor's own."""
+    site = site_of(request)
+    if site.shelf is None:
+        return site.database
+    books: Books | None = request.state.books
+    if books is None:
+        raise SignInNeeded
+    return books.database
+
+
+def address_of(request: Request) -> str:
+    return network_of(request.client.host if request.client else "")
+
+
+def count_for_address(request: Request, what: str, most: int) -> None:
+    site_of(request).limits.count(what, address_of(request), most, 20 * most)
+
+
+def in_line(request: Request) -> str:
+    """Who stands in line for heavy work: in the demo an address, otherwise a colleague."""
+    return address_of(request) if site_of(request).is_demo else visitor_of(request).actor.name
+
+
 def visitor_of(request: Request) -> Visitor:
     visitor: Visitor = request.state.visitor
     return visitor
@@ -116,7 +159,7 @@ def load_visitor(request: Request) -> None:
     token = request.cookies.get(site_of(request).cookie, "")
     if not token:
         raise SignInNeeded
-    with site_of(request).database.reading() as conn:
+    with database_of(request).reading() as conn:
         session = sign_in.find_session(conn, token)
         if session is None:
             raise SignInNeeded
@@ -165,13 +208,13 @@ type PageNumber = Annotated[int, Query(alias="page")]
 
 @contextmanager
 def reading(request: Request) -> Iterator[Connection]:
-    with site_of(request).database.reading() as conn:
+    with database_of(request).reading() as conn:
         yield conn
 
 
 @contextmanager
 def writing(request: Request) -> Iterator[Connection]:
-    with site_of(request).database.writing() as conn:
+    with database_of(request).writing() as conn:
         yield conn
 
 
@@ -231,7 +274,7 @@ def page(request: Request, template: str, status: int = 200, /, **context: Any) 
     visitor: Visitor | None = getattr(request.state, "visitor", None)
     context.update(site=site, visitor=visitor, path=request.url.path)
     if visitor is not None and visitor.account:
-        with site.database.reading() as conn:
+        with database_of(request).reading() as conn:
             if "totals" not in context:  # the month page brings the figures of its month
                 context["totals"] = lists.status_totals(conn, visitor.actor, visitor.account)
             context["covered"] = lists.first_and_last_day(conn, visitor.actor, visitor.account)
@@ -239,5 +282,9 @@ def page(request: Request, template: str, status: int = 200, /, **context: Any) 
 
 
 def demo_settings(settings: Settings) -> Settings:
-    """The caps for strangers: 2 MB and 2,000 rows for one file."""
-    return replace(settings, max_file_bytes=2_000_000, max_rows=2_000)
+    """The caps for strangers: 2 MB and 2,000 rows for one file, and less time for everything."""
+    return replace(
+        settings, max_file_bytes=2_000_000, max_rows=2_000,
+        max_read_seconds=15, max_read_memory_mb=300,
+        matching=replace(settings.matching, max_run_steps=10_000_000),
+    )  # fmt: skip

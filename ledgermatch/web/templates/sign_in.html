@@ -11,6 +11,7 @@
 </section>
 <section>
 {% if site.is_demo %}
+{% if gone %}<p class="wrong" role="status">Your demo books are gone, because nobody used them for a while. Choose a person to begin with fresh ones.</p>{% endif %}
 <h2>Look around as</h2>
 <ul class="roles">
 {% for person in site.demo_people %}

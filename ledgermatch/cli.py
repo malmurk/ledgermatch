@@ -6,8 +6,8 @@ import argparse
 import getpass
 import json
 import os
+import signal
 import sys
-import tempfile
 import threading
 from collections.abc import Callable, Sequence
 from decimal import Decimal
@@ -224,18 +224,19 @@ def set_password(
 
 
 def run_demo(args: argparse.Namespace) -> int:
-    from ledgermatch.demo import Demo
+    from ledgermatch.demo import Demo, demo_folder
 
     if args.minutes < 1:
         raise LedgermatchError("--minutes is at least 1")
-    with tempfile.TemporaryDirectory(prefix="ledgermatch-", ignore_cleanup_errors=True) as folder:
-        demo = Demo(Path(folder), args.minutes, secure=args.https)
+    with demo_folder() as folder:
+        demo = Demo(folder, args.minutes, secure=args.https)
         stop = threading.Event()
         threading.Thread(target=demo.keep_fresh, args=(stop,), daemon=True).start()
         try:
             return _run_site(demo.site, args)
         finally:
             stop.set()
+            demo.close()
 
 
 def serve(args: argparse.Namespace, database: Database) -> int:
@@ -250,7 +251,20 @@ def _run_site(site: Site, args: argparse.Namespace) -> int:
 
     from ledgermatch.web.app import create_app
 
+    if "*" in args.proxy:
+        raise LedgermatchError(
+            "--proxy * would believe everybody about their address. Name the proxy itself"
+        )
     print(f"Ledgermatch is on http://{args.host}:{args.port}  (Ctrl+C stops it)", flush=True)
+    if not args.proxy:
+        print(
+            "Warning: --proxy is not set. That is right if browsers connect to this program "
+            "directly. Behind a proxy all visitors would count as one address and share its "
+            "limits: set --proxy (or LEDGERMATCH_PROXY) to the address of the proxy.",
+            file=sys.stderr, flush=True,
+        )  # fmt: skip
+    # Without this a stop by the host ends the program before the demo removed its files.
+    before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         uvicorn.run(
             create_app(site), host=args.host, port=args.port, log_level="warning",
@@ -258,6 +272,7 @@ def _run_site(site: Site, args: argparse.Namespace) -> int:
             forwarded_allow_ips=args.proxy or None,
         )  # fmt: skip
     finally:
+        signal.signal(signal.SIGTERM, before)
         site.database.engine.dispose()
     return 0
 
@@ -343,7 +358,12 @@ def _build_parser() -> argparse.ArgumentParser:
             help="address of the proxy whose X-Forwarded-For header is believed",
         )  # fmt: skip
         if name == "demo":
-            web.add_argument("--minutes", type=int, default=60, help="start over this often")
+            web.add_argument(
+                "--minutes",
+                type=int,
+                default=60,
+                help="books of a visitor go after so long without a click",
+            )
     return parser
 
 
@@ -356,7 +376,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return print_benchmark(args.seed, args.size)
     if args.command == "demo":
-        return run_demo(args)
+        try:
+            return run_demo(args)
+        except LedgermatchError as error:
+            print(f"Refused: {error}", file=sys.stderr)
+            return 1
     database = Database(args.database)
     try:
         if args.command == "serve":

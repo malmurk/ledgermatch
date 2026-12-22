@@ -18,6 +18,7 @@ from ledgermatch.domain.month_end import MonthEndReport, ReportItem
 from ledgermatch.domain.text import clean_text
 
 _LONGEST_CELL = 500  # a row must fit on one page
+MOST_ROWS = 300  # for each list; two thousand rows would take half a minute
 _FONTS = Path(__file__).parent / "fonts"
 _BODY = ParagraphStyle("body", fontName="Report", fontSize=8.5, leading=11)
 _NUMBER = ParagraphStyle("number", parent=_BODY, alignment=2)
@@ -77,10 +78,14 @@ def _items(title: str, items: tuple[ReportItem, ...]) -> list[Flowable]:
     if not items:
         return [*heading, _text("None.")]
     rows = [[_text("Date"), _text("Payer and text"), _text("Note"), _number("Amount")]]
-    for item in items:
+    for item in items[:MOST_ROWS]:
         who = " / ".join(filter(None, (item.payer, item.text)))
         rows.append(
             [_text(str(item.booked_on)), _text(who), _text(item.note), _number(str(item.amount))]
         )
     widths = [22 * mm, 62 * mm, 58 * mm, 32 * mm]
-    return [*heading, LongTable(rows, colWidths=widths, repeatRows=1, style=_lines())]
+    table = LongTable(rows, colWidths=widths, repeatRows=1, style=_lines())
+    if len(items) <= MOST_ROWS:
+        return [*heading, table]
+    rest = f"These are the first {MOST_ROWS} of {len(items):,}. The XLSX holds all of them."
+    return [*heading, table, Spacer(1, 3 * mm), _text(rest)]

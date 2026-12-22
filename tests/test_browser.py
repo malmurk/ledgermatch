@@ -109,7 +109,7 @@ def test_two_people_change_undo_and_lock(page_and_demo) -> None:  # type: ignore
     heading, done = page.locator("h1"), page.locator(".done")
 
     def become(name: str, first: str = "HARTWELL MILLWORK") -> None:
-        page.context.clear_cookies()
+        page.context.clear_cookies(name="session")  # the books stay, they are the visitor's
         page.goto(f"{base}/sign-in")
         page.get_by_role("button", name=f"{name},").click()
         expect(heading).to_contain_text(first)
