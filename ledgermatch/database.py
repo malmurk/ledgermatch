@@ -12,7 +12,7 @@ from alembic.config import Config
 from sqlalchemy import Connection, create_engine, event, select
 from sqlalchemy.exc import OperationalError
 
-from ledgermatch.domain.errors import InvalidRequest
+from ledgermatch.domain.errors import InvalidRequest, ServerBusy
 from ledgermatch.tables import audit_head
 
 MIGRATIONS = Path(__file__).parent / "migrations"
@@ -63,6 +63,8 @@ class Database:
                 connection.execute(select(audit_head.c.id).with_for_update())
                 yield connection
         except OperationalError as error:
+            if "database is locked" in str(error.orig):  # waited a minute for the others
+                raise ServerBusy("Others write in these books. Try again in a moment") from error
             if "disk is full" not in str(error.orig):
                 raise
             raise InvalidRequest("There is no room left in these books. Nothing was stored") from (

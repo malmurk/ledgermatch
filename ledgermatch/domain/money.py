@@ -42,7 +42,7 @@ class Money:
         if self.amount.adjusted() >= _MOST_DIGITS:
             raise ValueError("the amount is too large")
         if len(self.currency) != 3 or not self.currency.isalpha() or not self.currency.isupper():
-            raise ValueError(f"Not a currency code: {self.currency!r}")
+            raise ValueError(f"Not a currency code: {self.currency[:20]!r}")
         if self.amount != round(self.amount, digits_of(self.currency)):
             raise ValueError(f"{self.amount} has more decimals than {self.currency} allows")
 

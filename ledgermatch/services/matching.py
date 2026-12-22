@@ -85,9 +85,11 @@ def run_matching(
     The rules think between two transactions, so nobody waits for them. If anything changed in
     the meantime their answer is thrown away and they start again. Storing the answer is one
     transaction: after a crash in the middle nothing of the run is stored. Proposals that
-    people already put forward are left alone.
+    people already put forward are left alone. All tries together may take twice the steps of one
+    run at most, so changing the books again and again does not make a run endless.
     """
     actor.must_be_allowed_to(Permission.RUN_MATCHING)
+    steps = 0
     for _ in range(_TRIES):
         with database.reading() as conn:
             seen = _newest_change(conn)
@@ -98,7 +100,7 @@ def run_matching(
                 _load_invoices(conn, account.currency),
                 _load_payments(conn, account.currency),
                 lines.values(),
-                Effort(settings.max_line_steps, settings.max_run_steps),
+                effort := Effort(settings.max_line_steps, settings.max_run_steps),
             )
             refusals = _load_refusals(conn, account.id)
             origins = _load_origins(conn, actor)
@@ -107,6 +109,9 @@ def run_matching(
         with database.writing() as conn:
             if _newest_change(conn) == seen:
                 return _store_outcome(conn, actor, account, lines, outcome, automatic, held)
+        steps += effort.run_steps
+        if steps > settings.max_run_steps:
+            break
     raise AlreadyDecided("The books changed again and again meanwhile. Run the matching once more")
 
 

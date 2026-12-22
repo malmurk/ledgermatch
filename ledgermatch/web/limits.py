@@ -17,9 +17,9 @@ from ledgermatch.domain.errors import ServerBusy, TooManyAttempts
 
 
 def network_of(address: str) -> str:
-    """What counts as one address. A home or a server gets a whole /64 of IPv6 addresses.
+    """What counts as one address. Many providers give one home a whole /56 of IPv6 addresses.
 
-    Example: 2001:db8:1:2::77 counts as 2001:db8:1:2::/64, and 192.0.2.7 as itself.
+    Example: 2001:db8:1:2::77 counts as 2001:db8:1::/56, and 192.0.2.7 as itself.
     """
     try:
         found = ip_address(address.partition("%")[0])
@@ -29,28 +29,28 @@ def network_of(address: str) -> str:
         return str(found)
     if found.ipv4_mapped:
         return str(found.ipv4_mapped)
-    return str(ip_network((found, 64), strict=False))
+    return str(ip_network((found, 56), strict=False))
 
 
 class Limits:
-    """Counts how often something was done in the last hour, for one address and for everybody."""
+    """Counts how often something was done in the last hour, for each address by itself.
+
+    There is no total for all addresses: a stranger could use it up, and then nobody gets in.
+    What all of them do together is limited by Turns and by the places on the shelf.
+    """
 
     def __init__(self, seconds: float = 3600) -> None:
         self.seconds = seconds
         self._times: dict[tuple[str, str], deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
 
-    def count(self, what: str, who: str, most: int, most_together: int) -> None:
+    def count(self, what: str, who: str, most: int) -> None:
         """Remember one more, or refuse. A refused one is not counted."""
         with self._lock:
             self._forget_old_ones()
             if len(self._times[what, who]) >= most:
                 raise TooManyAttempts("Too many tries from your address. Wait an hour at most")
-            if len(self._times[what, ""]) >= most_together:
-                raise ServerBusy("Too many visitors do this right now. Try again in some minutes")
-            now = time.monotonic()
-            self._times[what, who].append(now)
-            self._times[what, ""].append(now)
+            self._times[what, who].append(time.monotonic())
 
     def _forget_old_ones(self) -> None:
         too_old = time.monotonic() - self.seconds

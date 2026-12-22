@@ -13,7 +13,8 @@ from ledgermatch.domain.records import Account
 from ledgermatch.services.review import MatchView
 
 _SIGNS = {"EUR": "€", "USD": "$", "GBP": "£"}
-_MONEY = re.compile(r"(-?)([\d,]+\.\d{2,3}) ([A-Z]{3})\b")
+# It starts only where a number starts. Otherwise a long row of digits is searched from each digit.
+_MONEY = re.compile(r"(?<![\d,])(-?)([\d,]+\.\d{2,3}) ([A-Z]{3})\b")
 _DAY = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 _NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine")
 

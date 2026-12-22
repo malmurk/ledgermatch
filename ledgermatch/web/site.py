@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -15,10 +16,11 @@ from fastapi import Depends, Query, Request
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import Connection
 from starlette.datastructures import FormData
+from starlette.exceptions import HTTPException
 from starlette.responses import RedirectResponse, Response
 
 from ledgermatch.database import Database
-from ledgermatch.domain.errors import NotAllowed, NotFound
+from ledgermatch.domain.errors import InvalidRequest, NotAllowed, NotFound
 from ledgermatch.domain.money import digits_of
 from ledgermatch.domain.roles import Actor, Role
 from ledgermatch.services import imports, lists, sign_in
@@ -30,6 +32,7 @@ from ledgermatch.web.shelf import Books, Shelf
 
 HERE = Path(__file__).parent
 PUBLIC_PATHS = ("/sign-in", "/set-password", "/healthz")
+LONGEST_FIELD = 8_000  # bytes of one form field, for every form. A file is not a field
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +52,7 @@ class Site:
     demo_people: Sequence[DemoPerson] = ()  # filled only in the demo
     demo_minutes: int = 0
     samples: dict[str, bytes] = field(default_factory=dict)
-    # How often one address may do something in an hour. All together may do it 20 times as often.
+    # How often one address may do something in an hour.
     uploads_per_hour: int = 200
     runs_per_hour: int = 200
     reports_per_hour: int = 200
@@ -136,7 +139,7 @@ def address_of(request: Request) -> str:
 
 
 def count_for_address(request: Request, what: str, most: int) -> None:
-    site_of(request).limits.count(what, address_of(request), most, 20 * most)
+    site_of(request).limits.count(what, address_of(request), most)
 
 
 def in_line(request: Request) -> str:
@@ -164,6 +167,8 @@ def load_visitor(request: Request) -> None:
         if session is None:
             raise SignInNeeded
         rows = imports.list_bank_accounts(conn, session.actor)
+    if site_of(request).shelf is not None:
+        request.state.books.last_used = time.monotonic()  # a page of a signed-in person
     chosen = [row.name for row in rows if row.id == session.bank_account_id]
     names = chosen or [row.name for row in rows]
     request.state.visitor = Visitor(
@@ -182,7 +187,12 @@ async def checked_form(request: Request, _: None = Depends(load_visitor)) -> For
         return FormData()
     if not _from_this_site(request):
         raise NotAllowed("This form came from another website")
-    form = await request.form(max_files=1, max_fields=600)
+    try:
+        form = await request.form(max_files=1, max_fields=600, max_part_size=LONGEST_FIELD)
+    except HTTPException as error:
+        if error.status_code != 400:
+            raise
+        raise InvalidRequest("This form holds too much text, or too many fields") from None
     if request.url.path not in PUBLIC_PATHS:
         sent = form.get("form_token")
         expected = visitor_of(request).form_token
@@ -286,5 +296,5 @@ def demo_settings(settings: Settings) -> Settings:
     return replace(
         settings, max_file_bytes=2_000_000, max_rows=2_000,
         max_read_seconds=15, max_read_memory_mb=300,
-        matching=replace(settings.matching, max_run_steps=10_000_000),
+        matching=replace(settings.matching, max_run_steps=3_000_000),
     )  # fmt: skip

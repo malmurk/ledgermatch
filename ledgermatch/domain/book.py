@@ -151,7 +151,7 @@ class Book:
     def _could_pay(self, line: BankLine, invoice: Invoice) -> bool:
         """The rules find an invoice only by a number in the text or by the name."""
         references = self.references(line)
-        self.effort.spend(len(references))
+        self.effort.spend(10 + len(references))
         numbers = (invoice.number, invoice.payout_batch)
         keys = {reference_key(number) for number in numbers if number}
         keys |= {key.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for key in keys}
@@ -207,10 +207,12 @@ class Book:
         The letters in front are looked up, so many different invoice numbers cost nothing.
         """
         letters = len(reference) - len(reference.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+        self.effort.spend(letters // 8)
         for length in range(min(letters, _LONGEST_NUMBER) + 1):
             sizes = self._number_shapes.get(reference[:length])
             if sizes is None:
                 continue
+            self.effort.spend(2)
             rest, allowed = reference[length:], 1 if length else 0
             has_length = any(len(rest) + slip in sizes for slip in range(-allowed, allowed + 1))
             if has_length and sum(not c.isdigit() for c in rest) <= allowed:

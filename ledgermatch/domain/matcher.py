@@ -11,6 +11,10 @@ from ledgermatch.domain.explain import Explanation, explain
 from ledgermatch.domain.records import BankLine, Confidence, MatchSettings, Proposal
 from ledgermatch.domain.rules import RULES, Rule
 
+# A part of an answer is built, added up, compared and stored. Together this takes as long as
+# about so many comparisons. A payout has one part for each sale.
+_STEPS_PER_PART = 40
+
 
 @dataclass(frozen=True, slots=True)
 class Refusals:
@@ -85,7 +89,7 @@ def _collect_answers(
         try:
             book.effort.next_line()
             found = rule.find(line, book, settings)
-            book.effort.spend(10 * len(found))
+            book.effort.spend(sum(10 + _STEPS_PER_PART * len(o.allocations) for o in found))
             if len(found) > settings.max_answers:
                 raise OverLimit(f"More than {settings.max_answers} answers fit this line.")
         except OverLimit as limit:
@@ -116,9 +120,10 @@ def _count_claims(answers: dict[int, list[Proposal]]) -> dict[int, set[str]]:
     wanted_by: dict[int, set[str]] = defaultdict(set)
     for options in answers.values():
         for option in options:
+            signature = option.signature()  # it names every part, so it is made only once
             for part in option.allocations:
                 if part.invoice_id is not None:
-                    wanted_by[part.invoice_id].add(option.signature())
+                    wanted_by[part.invoice_id].add(signature)
     return wanted_by
 
 

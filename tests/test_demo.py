@@ -136,7 +136,8 @@ def test_a_whole_ipv6_network_counts_as_one_address() -> None:
     from ledgermatch.web.limits import network_of
 
     assert network_of("2001:db8:1:2::77") == network_of("2001:db8:1:2:ffff::1")
-    assert network_of("2001:db8:1:2::77") != network_of("2001:db8:1:3::77")
+    assert network_of("2001:db8:1:2::77") == network_of("2001:db8:1:ff::77")  # one home, one /56
+    assert network_of("2001:db8:1:2::77") != network_of("2001:db8:1:102::77")
     assert network_of("::ffff:192.0.2.7") == network_of("192.0.2.7") == "192.0.2.7"
     assert network_of("192.0.2.7") != network_of("192.0.2.8")
     assert network_of("not an address") == "not an address"
@@ -177,21 +178,20 @@ def test_password_checks_at_once_are_few(monkeypatch: pytest.MonkeyPatch) -> Non
     assert all(fits) and most[0] <= 3
 
 
-def test_all_addresses_together_have_a_limit_too() -> None:
-    from ledgermatch.domain.errors import ServerBusy, TooManyAttempts
+def test_every_address_has_a_limit_of_its_own() -> None:
+    from ledgermatch.domain.errors import TooManyAttempts
     from ledgermatch.web.limits import Limits
 
     limits = Limits(seconds=0.3)
-    limits.count("upload", "a", 2, 3)
-    limits.count("upload", "a", 2, 3)
+    limits.count("upload", "a", 2)
+    limits.count("upload", "a", 2)
     with pytest.raises(TooManyAttempts):
-        limits.count("upload", "a", 2, 3)
-    limits.count("upload", "b", 2, 3)
-    with pytest.raises(ServerBusy):
-        limits.count("upload", "c", 2, 3)
-    limits.count("report", "a", 2, 3)
+        limits.count("upload", "a", 2)
+    for other in "bcdefgh":  # what one address used up keeps nobody else out
+        limits.count("upload", other, 2)
+    limits.count("report", "a", 2)
     time.sleep(0.35)
-    limits.count("upload", "a", 2, 3)
+    limits.count("upload", "a", 2)
 
 
 def test_visitors_take_turns_with_heavy_work() -> None:

@@ -93,7 +93,7 @@ def _read_statement(statement: Element) -> Statement:
         check_day(date.fromisoformat(from_day)) if from_day else min(days, default=closing_day)
     )
     return Statement(
-        account=_text(statement, "Acct/Id/IBAN", "Acct/Id/Othr/Id"),
+        account=clean_text(_text(statement, "Acct/Id/IBAN", "Acct/Id/Othr/Id"), LONGEST_NAME),
         first_day=min([first_day, *days]),
         last_day=max([closing_day, *days]),
         opening=opening,

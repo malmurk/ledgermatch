@@ -22,6 +22,7 @@ REQUIRED = ("number", "customer", "issued_on", "amount", "currency")
 OPTIONAL = ("payout_batch",)
 _LONGEST_FORMAT = 1_000  # one tag of the styles; Excel allows 255 characters for a number format
 _LONGEST_TEXT = 33_000  # one text; Excel allows 32,767 characters in a cell
+_MOST_STYLES = 5_000  # tags in the styles, for each of which openpyxl may search a number format
 _TAGS_PER_ROW = 120  # a cell is two tags with a start and an end, so this is 30 cells
 _MAX_COLUMNS = 50
 
@@ -92,13 +93,17 @@ def _check_tags(archive: zipfile.ZipFile, most: int) -> None:
     tags = 0
     for item in archive.infolist():
         is_xml = item.filename.lower().endswith(".xml")
-        longest = _LONGEST_FORMAT if "style" in item.filename.lower() else _LONGEST_TEXT
+        is_style = "style" in item.filename.lower()
+        longest, styles = _LONGEST_FORMAT if is_style else _LONGEST_TEXT, 0
         open_piece = b""  # what follows the last tag so far
         with archive.open(item) as file:
             while part := file.read(1_000_000):
                 tags += part.count(b"<")
                 if tags > most:
                     raise ImportRefused("The workbook has too many cells. Keep one plain table")
+                styles += part.count(b"<") if is_style else 0
+                if styles > _MOST_STYLES:
+                    raise ImportRefused("The workbook has too many formats. Keep one plain table")
                 first, *others = part.split(b"<") if is_xml else [b""]
                 pieces = [open_piece + first, *others]
                 if any(len(piece) > longest for piece in pieces):

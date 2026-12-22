@@ -151,11 +151,12 @@ def _check_locks(conn: Connection, records: Sequence[AuditRecord]) -> list[str]:
         if r.action == "lock month":
             for lock in expected:
                 if lock[5] is None:
-                    lock[4] = None  # a request to reopen an earlier month ends with this lock
+                    lock[4] = lock[6] = None  # a request to reopen a month ends with this lock
             day = r.after["locked_through"]
-            expected.append([month, day, r.actor, r.after.get("report"), None, None])
+            expected.append([month, day, r.actor, r.after.get("report"), None, None, None])
         elif r.action == "ask to reopen month" and expected:
-            next(x for x in reversed(expected) if x[0] == month and x[5] is None)[4] = r.actor
+            asked = next(x for x in reversed(expected) if x[0] == month and x[5] is None)
+            asked[4], asked[6] = r.actor, r.after.get("reason")
         elif r.action == "reopen month" and expected:
             next(x for x in reversed(expected) if x[0] == month and x[5] is None)[5] = r.actor
     rows = conn.execute(select(period_locks).order_by(period_locks.c.id))
@@ -167,6 +168,7 @@ def _check_locks(conn: Connection, records: Sequence[AuditRecord]) -> list[str]:
             report_hash(r.report),
             r.asked_by,
             r.reopened_by,
+            r.reason,
         ]
         for r in rows
     ]
@@ -186,11 +188,20 @@ def _check_matches(conn: Connection, records: Sequence[AuditRecord]) -> list[str
         who[match_id] = record.actor
     problems = []
     posted, parts = _posted_parts(conn), _stored_parts(conn)
-    lines = _lines_by_match(conn)
+    lines, taken = _lines_by_match(conn), _taken_lines(conn)
+    problems += [
+        f"Match {i} holds bank lines without being posted"
+        for i in taken
+        if status.get(i) != "posted"
+    ]
+    rules: dict[int, object] = {}
     for record in records:
         if record.action in ("approve", "match automatically") and "lines" in record.after:
             match_id = int(record.subject.removeprefix("match "))
-            if lines.get(match_id, []) != sorted(record.after["lines"]):  # type: ignore[call-overload]
+            rules[match_id] = record.after["rule"]
+            expected: list[int] = sorted(record.after["lines"])  # type: ignore[call-overload]
+            is_posted = status[match_id] == "posted"
+            if lines.get(match_id) != expected or (is_posted and taken.get(match_id) != expected):
                 parts.pop(match_id, None)
     for row in conn.execute(select(matches).order_by(matches.c.id)):
         says = status.pop(row.id, "")
@@ -202,7 +213,8 @@ def _check_matches(conn: Connection, records: Sequence[AuditRecord]) -> list[str
             row.status in ("suggested", "proposed", "superseded")
             or row.decided_by == decided.get(row.id)
         )
-        if not (right_status and right_people):
+        right_rule = row.rule == rules.get(row.id, row.rule)
+        if not (right_status and right_people and right_rule):
             problems.append(f"Match {row.id} differs from what the audit trail says")
         if row.id in posted and parts.get(row.id) != posted[row.id]:
             problems.append(f"The parts or bank lines of match {row.id} were changed")
@@ -247,6 +259,15 @@ def _lines_by_match(conn: Connection) -> dict[int, list[int]]:
     found: dict[int, list[int]] = defaultdict(list)
     for row in conn.execute(select(match_lines).order_by(match_lines.c.bank_line_id)):
         found[row.match_id].append(row.bank_line_id)
+    return found
+
+
+def _taken_lines(conn: Connection) -> dict[int, list[int]]:
+    """The same from the other side: which match each bank line says it belongs to."""
+    found: dict[int, list[int]] = defaultdict(list)
+    query = select(bank_lines.c.match_id, bank_lines.c.id).where(bank_lines.c.match_id.is_not(None))
+    for row in conn.execute(query.order_by(bank_lines.c.id)):
+        found[row.match_id].append(row.id)
     return found
 
 

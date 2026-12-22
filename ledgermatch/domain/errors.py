@@ -1,8 +1,17 @@
 """Every error a person can cause or meet. The message is written for that person."""
 
+_LONGEST_MESSAGE = 500
+
 
 class LedgermatchError(Exception):
-    """Base class: a caller can show str(error) to the user."""
+    """Base class: a caller can show str(error) to the user.
+
+    A message often repeats what a file or a form said, so what is too long is cut here.
+    """
+
+    def __init__(self, message: str = "") -> None:
+        is_long = len(message) > _LONGEST_MESSAGE
+        super().__init__(message[:_LONGEST_MESSAGE] + " [...]" if is_long else message)
 
 
 class CurrencyMismatch(LedgermatchError):

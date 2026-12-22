@@ -1,8 +1,8 @@
 """The books of the demo: every visitor gets a copy of their own, and nobody sees another's.
 
 A cookie with a secret says which copy belongs to a browser. Copies that nobody used for a while
-are removed. When the shelf is full, a new visitor is told so, and there is room again as soon as
-somebody has been away for some minutes.
+are removed. When the shelf is full, somebody who has been away for some minutes gives up the place,
+or else the network that holds the most places. If there is neither, a new visitor is told so.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import secrets
 import shutil
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -18,11 +19,14 @@ from typing import Any
 from sqlalchemy import event
 
 from ledgermatch.database import Database
-from ledgermatch.domain.errors import ServerBusy
+from ledgermatch.domain.errors import ServerBusy, TooManyAttempts
+from ledgermatch.importers.reader import Content
 
 MOST_COPIES = 60
 MOST_EACH = 8  # for one address, behind which a whole office may sit
 MOST_BYTES = 20_000_000  # for one copy
+MOST_AT_ONCE = 10  # requests in one copy. Each holds a thread, and a connection of the pool of 15
+_KEPT = 2  # places of one network that nobody takes away while they are in use
 _PAGE_BYTES = 4096
 _AWAY_SECONDS = 600  # who was away this long gives up the place when others need it
 _LONGEST_SECONDS = 12 * 3600
@@ -35,8 +39,10 @@ class Books:
     network: str
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     started: float = field(default_factory=time.monotonic)
-    last_used: float = field(default_factory=time.monotonic)
+    last_used: float = field(default_factory=time.monotonic)  # the last page of a signed-in person
     requests: int = 1  # how many read or write in them right now
+    # The last file that was read for a preview, or why it was refused, so it is read only once.
+    reading: tuple[object, Content | str] | None = None
 
 
 class Shelf:
@@ -60,14 +66,19 @@ class Shelf:
                 self._remove(books)
                 return None
             if books is not None:
-                books.last_used = time.monotonic()
+                if books.requests >= MOST_AT_ONCE:
+                    raise TooManyAttempts(
+                        "Too many pages at once. Wait a moment and load it again."
+                    )
                 books.requests += 1
             return books
 
     def give_back(self, books: Books) -> None:
         with self._lock:
-            books.last_used = time.monotonic()
             books.requests -= 1
+            if books.requests == 0 and books.token not in self._books:  # taken away meanwhile
+                books.database.engine.dispose()
+                self._delete(books.path)
 
     def start(self, network: str) -> Books:
         """A fresh copy for a new visitor, or a refusal if there is no place."""
@@ -79,7 +90,10 @@ class Shelf:
                     f"There are {self.most_each} demos from your address already. "
                     "There is room again when one of them is not used for some minutes"
                 )
-            if len(self._books) >= self.most and not self._make_room(list(self._books.values())):
+            everybody = list(self._books.values())
+            if len(everybody) >= self.most and not (
+                self._make_room(everybody) or self._take_from_the_largest(everybody)
+            ):
                 raise ServerBusy(
                     "The demo is full: every place is in use. There is room again when somebody "
                     "leaves, which usually takes some minutes. Then try again"
@@ -134,6 +148,20 @@ class Shelf:
         if longest is None or time.monotonic() - longest.last_used < self.away_seconds:
             return False
         self._remove(longest)
+        return True
+
+    def _take_from_the_largest(self, everybody: list[Books]) -> bool:
+        """The network with the most places gives up the one that was idle the longest.
+
+        Otherwise a few networks could hold every place for hours with a click now and then. An
+        open request does not protect a place here, because it costs nothing to keep one open.
+        """
+        places = Counter(b.network for b in everybody)
+        largest = max(places.values())
+        if largest <= _KEPT:
+            return False
+        theirs = [b for b in everybody if places[b.network] == largest]
+        self._remove(min(theirs, key=lambda b: (b.requests > 0, b.last_used)))
         return True
 
     def _remove(self, books: Books) -> None:

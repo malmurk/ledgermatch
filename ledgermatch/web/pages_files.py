@@ -27,6 +27,7 @@ from ledgermatch.importers.reader import Content, Limits, read_file
 from ledgermatch.services import audit_log, imports, lists, sign_in, uploads
 from ledgermatch.services.imports import ImportResult
 from ledgermatch.services.uploads import Upload
+from ledgermatch.web.shelf import Books
 from ledgermatch.web.site import (
     CheckedForm,
     account_of,
@@ -43,6 +44,7 @@ from ledgermatch.web.site import (
 
 router = APIRouter()
 NEW_FORMAT = "new"
+_MOST_COLUMNS = 60
 DATE_FORMATS = {
     "%Y-%m-%d": "2026-12-31",
     "%d.%m.%Y": "31.12.2026",
@@ -166,13 +168,28 @@ def _moved(statement: Statement) -> Money:
 
 
 def _read(request: Request, file: Upload) -> Content:
+    """In the demo the last reading stays with the books, so that loading a preview again is cheap."""
     settings, options = site_of(request).settings, file.options
     more = {name: options.get(name) for name in ("profile", "opening", "closing")}
     if file.kind == "statement":
         more["currency"] = dict(visitor_of(request).accounts)[options["account"]]
     limits = Limits(settings.max_rows, settings.max_read_seconds, settings.max_read_memory_mb)
-    with site_of(request).reading_turns.turn(in_line(request)):
-        return read_file(file.kind, file.filename, file.content, limits, **more)
+    books: Books | None = getattr(request.state, "books", None)
+    if books is not None and books.reading is not None and books.reading[0] == (file.id, options):
+        found = books.reading[1]
+    else:
+        # A preview and the import after it are two readings where nothing is kept.
+        count_for_address(request, "read a file", 2 * site_of(request).uploads_per_hour)
+        try:
+            with site_of(request).reading_turns.turn(in_line(request)):
+                found = read_file(file.kind, file.filename, file.content, limits, **more)
+        except ImportRefused as error:
+            found = str(error)
+        if books is not None:
+            books.reading = ((file.id, options), found)
+    if isinstance(found, str):
+        raise ImportRefused(found)
+    return found
 
 
 def _store(
@@ -220,7 +237,10 @@ def _sniff(content: bytes) -> tuple[str, str, list[list[str]]]:
     lines = start.splitlines()[:6]
     first = lines[0] if lines else ""
     delimiter = max(",;\t|", key=first.count)
-    return encoding, delimiter, list(csv.reader(lines, delimiter=delimiter))
+    rows = list(csv.reader(lines, delimiter=delimiter))
+    if any(len(row) > _MOST_COLUMNS for row in rows):
+        raise ImportRefused(f"The file has more than {_MOST_COLUMNS} columns")
+    return encoding, delimiter, rows
 
 
 def _columns_page(

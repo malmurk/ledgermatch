@@ -9,6 +9,7 @@ from urllib.parse import quote
 from anyio.to_thread import current_default_thread_limiter
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy.exc import TimeoutError as NoConnection
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.responses import PlainTextResponse, Response
@@ -105,7 +106,11 @@ class OwnBooks:
             await self.app(scope, receive, send)
             return
         request = Request(scope)
-        request.state.books = self.shelf.take(request.cookies.get(self.cookie, ""))
+        try:
+            request.state.books = self.shelf.take(request.cookies.get(self.cookie, ""))
+        except errors.TooManyAttempts as error:  # without a thread, there may be none left
+            await PlainTextResponse(str(error), status_code=429)(scope, receive, send)
+            return
         try:
             await self.app(scope, receive, send)
         finally:
@@ -156,6 +161,12 @@ def create_app(site: Site) -> FastAPI:
     @app.exception_handler(errors.LedgermatchError)
     def refused(request: Request, error: Exception) -> Response:
         return _error_page(request, _STATUS.get(type(error), 422), str(error))
+
+    @app.exception_handler(NoConnection)
+    def busy(request: Request, error: Exception) -> Response:
+        """Every connection to the database is in use. So this page must do without one."""
+        request.state.visitor = None
+        return _error_page(request, 503, "The server is busy right now. Try again in a moment")
 
     @app.exception_handler(RequestValidationError)
     def bad_address(request: Request, error: Exception) -> Response:
