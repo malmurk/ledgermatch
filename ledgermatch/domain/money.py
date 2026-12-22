@@ -9,8 +9,11 @@ from decimal import Decimal
 from ledgermatch.domain.errors import CurrencyMismatch, InvalidRequest
 
 # Digits after the decimal point, from ISO 4217. Every currency not listed here has two.
-_WITHOUT_CENTS = "BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF".split()
-_THREE_DIGITS = "BHD IQD JOD KWD LYD OMR TND".split()
+_WITHOUT_CENTS = (
+    "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+    "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
+)  # fmt: skip
+_THREE_DIGITS = ("BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND")
 _DIGITS = dict.fromkeys(_WITHOUT_CENTS, 0) | dict.fromkeys(_THREE_DIGITS, 3)
 
 

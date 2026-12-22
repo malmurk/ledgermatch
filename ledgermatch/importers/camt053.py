@@ -20,6 +20,8 @@ from ledgermatch.domain.month_end import check_day
 from ledgermatch.domain.statement import Statement, StatementLine
 from ledgermatch.domain.text import LONGEST_NAME, LONGEST_TEXT, clean_text
 
+_MOST_STATEMENTS = 50
+
 
 def read_camt053(data: bytes, *, max_rows: int) -> list[Statement]:
     """Read every statement in the file. Only booked entries count, pending ones are left out."""
@@ -32,6 +34,8 @@ def read_camt053(data: bytes, *, max_rows: int) -> list[Statement]:
     statements = root.findall("{*}BkToCstmrStmt/{*}Stmt")
     if not statements:
         raise ImportRefused("The file holds no camt.053 statement")
+    if len(statements) > _MOST_STATEMENTS:
+        raise ImportRefused(f"The file has more than {_MOST_STATEMENTS} statements. Split it")
     for tag in ("Ntry", "TxDtls"):  # a batch is one entry with many payments
         if len(root.findall(f".//{{*}}{tag}")) > max_rows:
             raise ImportRefused(f"The file has more than {max_rows:,} entries")

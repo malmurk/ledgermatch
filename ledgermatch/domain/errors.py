@@ -37,6 +37,10 @@ class TooManyAttempts(LedgermatchError):
     """Too many tries in a short time, for example wrong passwords."""
 
 
+class ServerBusy(LedgermatchError):
+    """The server has no room for this right now. The same try works later."""
+
+
 class NotFound(LedgermatchError):
     """No record with that id or name."""
 

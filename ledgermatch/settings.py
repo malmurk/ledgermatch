@@ -16,6 +16,8 @@ from ledgermatch.domain.records import FeeSchedule, MatchSettings
 class Settings:
     matching: MatchSettings = field(default_factory=MatchSettings)
     max_file_bytes: int = 20_000_000
+    max_read_seconds: int = 60  # one file, in a process of its own
+    max_read_memory_mb: int = 1_000
     max_rows: int = 50_000
 
 

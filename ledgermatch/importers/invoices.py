@@ -20,7 +20,8 @@ from ledgermatch.importers.csv_statement import decode, limited
 
 REQUIRED = ("number", "customer", "issued_on", "amount", "currency")
 OPTIONAL = ("payout_batch",)
-_MAX_UNPACKED_BYTES = 100_000_000
+_LONGEST_FORMAT = 1_000  # one tag of the styles; Excel allows 255 characters for a number format
+_LONGEST_TEXT = 33_000  # one text; Excel allows 32,767 characters in a cell
 _TAGS_PER_ROW = 120  # a cell is two tags with a start and an end, so this is 30 cells
 _MAX_COLUMNS = 50
 
@@ -44,6 +45,10 @@ def read_invoices(data: bytes, filename: str, *, max_rows: int) -> list[NewInvoi
     missing = [name for name in REQUIRED if name not in header]
     if missing:
         raise ImportRefused(f"The file has no column called {', '.join(missing)}")
+    return _read_rows(header, rows)
+
+
+def _read_rows(header: list[str], rows: Iterator[Sequence[object]]) -> list[NewInvoice]:
     result: list[NewInvoice] = []
     for number, row in enumerate(rows, start=2):
         if not any(cell not in (None, "") for cell in row):
@@ -61,29 +66,44 @@ def _csv_rows(data: bytes) -> Iterator[Sequence[object]]:
 
 def _xlsx_rows(data: bytes, max_rows: int) -> Iterator[Sequence[object]]:
     """Rows of the first sheet. The size is checked first, because a small zip can unpack huge."""
+    unpacked = 10_000_000 + 2_000 * max_rows
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if sum(item.file_size for item in archive.infolist()) > _MAX_UNPACKED_BYTES:
+            if sum(item.file_size for item in archive.infolist()) > unpacked:
                 raise ImportRefused("The workbook is too large when unpacked")
             _check_tags(archive, 100_000 + _TAGS_PER_ROW * max_rows)
         workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except (zipfile.BadZipFile, KeyError, ValueError):
+        # One row more than allowed, so that `limited` notices it. Without these limits one cell
+        # in the last row makes openpyxl produce a million empty rows.
+        sheet = workbook.worksheets[0]
+        yield from sheet.iter_rows(values_only=True, max_row=max_rows + 2, max_col=_MAX_COLUMNS)
+    except (ImportRefused, MemoryError):
+        raise
+    except Exception:  # noqa: BLE001  (a damaged workbook fails anywhere inside openpyxl)
         raise ImportRefused("The file is not a readable XLSX workbook") from None
-    # One row more than allowed, so that `limited` notices it. Without these limits one cell in
-    # the last row makes openpyxl produce a million empty rows.
-    sheet = workbook.worksheets[0]
-    return iter(sheet.iter_rows(values_only=True, max_row=max_rows + 2, max_col=_MAX_COLUMNS))
 
 
 def _check_tags(archive: zipfile.ZipFile, most: int) -> None:
-    """Count the tags in the workbook. Reading takes as long as there are tags, used or not."""
+    """Count the tags in the workbook. Reading takes as long as there are tags, used or not.
+
+    A tag or text far longer than Excel writes them is refused too: openpyxl needs half a minute
+    for one number format of 250,000 characters.
+    """
     tags = 0
     for item in archive.infolist():
+        is_xml = item.filename.lower().endswith(".xml")
+        longest = _LONGEST_FORMAT if "style" in item.filename.lower() else _LONGEST_TEXT
+        open_piece = b""  # what follows the last tag so far
         with archive.open(item) as file:
             while part := file.read(1_000_000):
                 tags += part.count(b"<")
                 if tags > most:
                     raise ImportRefused("The workbook has too many cells. Keep one plain table")
+                first, *others = part.split(b"<") if is_xml else [b""]
+                pieces = [open_piece + first, *others]
+                if any(len(piece) > longest for piece in pieces):
+                    raise ImportRefused("The workbook holds a text or format that is too long")
+                open_piece = pieces[-1]
 
 
 def _read_row(row: dict[str, object]) -> NewInvoice:

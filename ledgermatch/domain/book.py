@@ -141,7 +141,9 @@ class Book:
         try:
             self.effort.next_line()
             return any(
-                self._could_pay(line, self._invoices[i]) for line, _ in self.given_up.values() for i in ids
+                self._could_pay(line, self._invoices[i])
+                for line, _ in self.given_up.values()
+                for i in ids
             )
         except OverLimit:
             return True
@@ -210,9 +212,9 @@ class Book:
             if sizes is None:
                 continue
             rest, allowed = reference[length:], 1 if length else 0
-            if any(len(rest) + slip in sizes for slip in range(-allowed, allowed + 1)):
-                if sum(not c.isdigit() for c in rest) <= allowed:
-                    return True
+            has_length = any(len(rest) + slip in sizes for slip in range(-allowed, allowed + 1))
+            if has_length and sum(not c.isdigit() for c in rest) <= allowed:
+                return True
         return False
 
     # Who is paying
