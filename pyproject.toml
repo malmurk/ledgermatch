@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ledgermatch"
 version = "0.1.0"
 description = "Bank lines matched to invoices, exceptions explained"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
   "sqlalchemy>=2.0",
