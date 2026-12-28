@@ -28,6 +28,8 @@ A customer, Fern Books, pays 99.96 for invoice INV-20519 of 100.00. Four cents a
 If two answers had fitted, or the only one had a doubt, step 7 would wait for a person in the
 review queue. If no rule had an answer, the line would be on the exceptions list with a reason.
 
+![Unmatched lines, each with a reason and what to do next](screens/lines-unmatched-1280.png)
+
 ## The rules and their order
 
 | | Rule | Matches by itself when | Otherwise |
