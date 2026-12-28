@@ -51,6 +51,8 @@ CASES: list[tuple[str, str, list[Change]]] = [
       ("importers/reader.py", "    limit_this_process(limits)\n    try:", "    try:")]),
     ("HOST files: a monster format is refused first", "test_a_monster_number_format",
      [("importers/invoices.py", "                if any(len(piece) > longest for piece in pieces):", "                if False:")]),
+    ("HOST files: no picture is opened", "test_a_picture_on_a_chart_sheet",
+     [("importers/invoices.py", "            _check_chart_sheets(archive, unpacked)\n", "")]),
     ("HOST demo: books of one's own", "test_nobody_sees_what_another_visitor_writes",
      [("web/shelf.py", "            books = self._books.get(token)\n", "            books = next(iter(self._books.values()), None)\n")]),
     ("HOST demo: the books cookie is protected", "test_the_cookie_of_the_books_is_protected",

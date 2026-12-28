@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import io
+import zipfile
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
+import PIL.Image
 import pytest
 from helpers import eur, nov
 from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
+from openpyxl.drawing.image import Image as Picture
 
 from ledgermatch.domain.errors import ImportRefused
 from ledgermatch.domain.statement import check_adds_up
@@ -176,3 +181,118 @@ def test_broken_invoices_are_refused(row: str, message: str) -> None:
 def test_a_file_that_is_no_workbook_is_refused() -> None:
     with pytest.raises(ImportRefused):
         read_invoices(b"PK not really", "list.xlsx", max_rows=10)
+
+
+NAMES = "http://schemas.openxmlformats.org"
+WORKSHEET = f'Type="{NAMES}/officeDocument/2006/relationships/worksheet"'
+CHART_SHEET = WORKSHEET.replace("worksheet", "chartsheet")
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """What Pillow was asked to open."""
+    asked: list[object] = []
+    real = PIL.Image.open
+
+    def watched(file: Any, *rest: Any, **named: Any) -> Any:
+        asked.append(file)
+        return real(file, *rest, **named)
+
+    monkeypatch.setattr(PIL.Image, "open", watched)
+    return asked
+
+
+def picture() -> Picture:
+    output = io.BytesIO()
+    PIL.Image.new("RGB", (4, 4), "red").save(output, "PNG")
+    return Picture(output)
+
+
+def with_chart_sheet(
+    part: str, relation: str = CHART_SHEET, book: str = "xl/workbook.xml"
+) -> bytes:
+    """An invoice list and a chart sheet with a picture, stored under the name `part`."""
+    made, written, result = Workbook(), io.BytesIO(), io.BytesIO()
+    made.active.append(["number", "customer", "issued_on", "amount", "currency"])
+    made.active.append(["INV-1", "Fern", "2026-10-01", 10, "EUR"])
+    made.create_sheet("Chart").add_image(picture(), "A1")
+    made.save(written)
+
+    def beside(name: str) -> str:
+        folder, _, file = name.rpartition("/")
+        return f"{folder}/_rels/{file}.rels"
+
+    sheet, old_book = "xl/worksheets/sheet2.xml", "xl/workbook.xml"
+    moved = {
+        sheet: part,
+        beside(sheet): beside(part),
+        old_book: book,
+        beside(old_book): beside(book),
+    }
+    kind = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+    with zipfile.ZipFile(written) as old, zipfile.ZipFile(result, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == sheet:
+                data = (
+                    f'<chartsheet xmlns="{NAMES}/spreadsheetml/2006/main" '
+                    f'xmlns:r="{NAMES}/officeDocument/2006/relationships"><sheetViews>'
+                    '<sheetView workbookViewId="0"/></sheetViews><drawing r:id="rId1"/></chartsheet>'
+                ).encode()
+            elif name == beside(old_book):
+                before = f'{WORKSHEET} Target="/{sheet}"'.encode()
+                assert before in data
+                data = data.replace(before, f'{relation} Target="/{part}"'.encode())
+            elif name == "[Content_Types].xml":
+                data = data.replace(
+                    f'/{sheet}" ContentType="{kind}worksheet+xml'.encode(),
+                    f'/{part}" ContentType="{kind}chartsheet+xml'.encode(),
+                ).replace(f"/{old_book}".encode(), f"/{book}".encode())
+            new.writestr(moved.get(name, name), data)
+    return result.getvalue()
+
+
+def check_refused_unopened(data: bytes, opened: list[object]) -> None:
+    opened.clear()  # writing the file opened the picture
+    refusal = ""
+    try:
+        read_invoices(data, "list.xlsx", max_rows=10)
+    except ImportRefused as error:
+        refusal = str(error)
+    assert opened == [], "Pillow opened a picture of the visitor"
+    assert "Delete the chart sheet" in refusal
+
+
+def test_a_picture_on_a_chart_sheet_is_never_opened(opened: list[object]) -> None:
+    check_refused_unopened(with_chart_sheet("xl/chartsheets/sheet1.xml"), opened)
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        {"part": "xl/worksheets/sheet2.xml"},
+        {"part": "notes/readme.bin"},
+        {"part": "xl/worksheets/sheet2.xml", "relation": 'type="chartsheet"'},
+        {"part": "xl/worksheets/sheet2.xml", "relation": CHART_SHEET.replace("chart", "&#99;hart")},
+        {"part": "xl/worksheets/sheet2.xml", "book": "odd/place.xml"},
+    ],
+    ids=["as a worksheet", "outside xl", "short type", "escaped type", "workbook moved"],
+)
+def test_a_hidden_chart_sheet_is_refused_too(opened: list[object], place: dict[str, str]) -> None:
+    check_refused_unopened(with_chart_sheet(**place), opened)
+
+
+def test_a_chart_and_a_picture_beside_the_invoices_do_no_harm(opened: list[object]) -> None:
+    book, output = Workbook(), io.BytesIO()
+    sheet = book.active
+    sheet.append(["number", "customer", "issued_on", "amount", "currency"])
+    sheet.append(["INV-1", "Fern", "2026-10-01", 10, "EUR"])
+    chart = BarChart()
+    chart.add_data(Reference(sheet, min_col=4, min_row=1, max_row=2), titles_from_data=True)
+    sheet.add_chart(chart, "H1")
+    sheet.add_image(picture(), "H20")
+    book.save(output)
+    opened.clear()  # writing the file opened the picture
+    [made] = read_invoices(output.getvalue(), "list.xlsx", max_rows=10)
+    assert (made.number, made.amount) == ("INV-1", eur("10"))
+    assert opened == []

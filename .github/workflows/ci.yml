@@ -66,7 +66,9 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
       - run: python scripts/prove_traps.py
-      - run: pip-audit --skip-editable
+      # Pillow has no fixed version yet, and nothing here calls ImageMath, where the hole is.
+      # Remove the exception when Pillow has a fix.
+      - run: pip-audit --skip-editable --ignore-vuln CVE-2026-137940
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -11,6 +11,8 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import load_workbook
+from openpyxl.packaging.relationship import RelationshipList
+from openpyxl.xml.functions import fromstring
 
 from ledgermatch.domain.errors import ImportRefused, InvalidRequest
 from ledgermatch.domain.money import Money
@@ -73,6 +75,7 @@ def _xlsx_rows(data: bytes, max_rows: int) -> Iterator[Sequence[object]]:
             if sum(item.file_size for item in archive.infolist()) > unpacked:
                 raise ImportRefused("The workbook is too large when unpacked")
             _check_tags(archive, 100_000 + _TAGS_PER_ROW * max_rows)
+            _check_chart_sheets(archive, unpacked)
         workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         # One row more than allowed, so that `limited` notices it. Without these limits one cell
         # in the last row makes openpyxl produce a million empty rows.
@@ -109,6 +112,30 @@ def _check_tags(archive: zipfile.ZipFile, most: int) -> None:
                 if any(len(piece) > longest for piece in pieces):
                     raise ImportRefused("The workbook holds a text or format that is too long")
                 open_piece = pieces[-1]
+
+
+def _check_chart_sheets(archive: zipfile.ZipFile, most: int) -> None:
+    """Refuse a chart sheet: openpyxl opens the pictures on it with Pillow, even with read_only.
+
+    The names of the parts say nothing. openpyxl goes by the type of the relationship, so the
+    relationships are read here with its own reader, wherever they are in the file.
+    """
+    for item in archive.infolist():
+        if not item.filename.endswith(".rels"):
+            continue
+        with archive.open(item) as file:
+            content = file.read(most + 1)
+        if len(content) > most:
+            raise ImportRefused("The workbook is too large when unpacked")
+        try:
+            relationships = RelationshipList.from_tree(fromstring(content))
+        except TypeError:  # openpyxl goes on without these relationships
+            continue
+        if any("chartsheet" in relationship.Type for relationship in relationships):
+            raise ImportRefused(
+                "The workbook has a chart sheet, which is a sheet that holds only a chart. Delete "
+                "the chart sheet, or save the sheet with the invoices as its own file"
+            )
 
 
 def _read_row(row: dict[str, object]) -> NewInvoice:
