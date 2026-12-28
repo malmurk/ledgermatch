@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from xml.etree.ElementTree import Element, ParseError
+from xml.parsers.expat import errors
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
@@ -30,6 +31,8 @@ def read_camt053(data: bytes, *, max_rows: int) -> list[Statement]:
     except DefusedXmlException:
         raise ImportRefused("The XML holds a document type or entities, which is unsafe") from None
     except ParseError as error:
+        if error.code == errors.codes[errors.XML_ERROR_NO_MEMORY]:
+            raise MemoryError from None  # some versions of expat report it as bad XML
         raise ImportRefused(f"The file is not valid XML: {error}") from None
     statements = root.findall("{*}BkToCstmrStmt/{*}Stmt")
     if not statements:
