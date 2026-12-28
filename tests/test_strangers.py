@@ -299,11 +299,11 @@ def test_the_page_for_columns_has_a_limit(desk: Web, content: bytes) -> None:  #
 # A7, A8, and many requests at once
 
 
-def test_the_readme_requires_the_time_limit_of_the_proxy() -> None:
-    readme = Path(__file__).parent.parent / "README.md"
-    if not readme.exists():
+def test_the_hosting_guide_requires_the_time_limit_of_the_proxy() -> None:
+    guide = Path(__file__).parent.parent / "docs" / "HOSTING.md"
+    if not guide.exists():
         pytest.skip("scripts/prove_traps.py copies only the program and the tests")
-    said = " ".join(readme.read_text(encoding="utf-8").split())
+    said = " ".join(guide.read_text(encoding="utf-8").split())
     assert "End every request after 60 seconds. This one is required" in said
 
 

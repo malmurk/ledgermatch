@@ -1,5 +1,5 @@
 # The demo:            docker build -t ledgermatch . && docker run --rm -p 4320:4320 ledgermatch
-# With your own data:  see "Your own data" in README.md
+# With your own data:  see docs/OWN-DATA.md
 FROM python:3.12-slim
 RUN useradd --create-home app
 WORKDIR /srv/ledgermatch
